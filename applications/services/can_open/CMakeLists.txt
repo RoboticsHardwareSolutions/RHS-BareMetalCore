@@ -23,7 +23,6 @@ target_link_libraries(
         co_stack
         PRIVATE
         rtimer
-        rcan
         cli
 )
 

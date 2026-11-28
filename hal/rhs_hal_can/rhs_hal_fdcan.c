@@ -1,15 +1,13 @@
-/* rhs_hal_can for the FDCAN peripheral (STM32G0B1), classic CAN frames only.
- * rcan (bx_canfd backend) configures, starts and stops the peripheral and moves frames in and out of the message RAM.
- * Interrupts do not go through HAL_FDCAN_IRQHandler: rhs_hal_interrupt calls can_isr(), which keeps the same
- * callback model as the bxCAN implementation (rx callback -> rhs_hal_can_rx() per pending frame).
- * Bus-off recovers automatically, like bxCAN with ABOM: the bus-off interrupt is always on and clears CCCR.INIT. */
-#include "rcan.h"
+/* FDCAN backend (STM32G0B1), classic CAN frames only. Interrupts don't go through HAL_FDCAN_IRQHandler:
+ * rhs_hal_interrupt calls can_isr() directly, same callback model as the bxCAN backend. */
+#include "rhs_hal_can_backend.h"
 
-#if defined(RCAN_BACKEND_BXCANFD)
+#if defined(RHS_HAL_CAN_BACKEND_BXCANFD)
 
 #    include "stdbool.h"
 #    include "rhs.h"
 #    include "rhs_hal_can.h"
+#    include "rhs_hal_can_timing.h"
 #    include "rhs_hal.h"
 
 #    define TAG "rhs_hal_can"
@@ -28,7 +26,7 @@ typedef struct
 {
     bool                      enabled;
     bool                      isr_set;
-    rcan                      rcan;
+    FDCAN_HandleTypeDef       handle;
     uint8_t                   lec;
     uint8_t                   tec; /**< TEC at the last can_count_errors(), tells TX errors from RX errors */
     RHSHalCANAsyncRxCallback  rx_callback;
@@ -50,10 +48,16 @@ void HAL_FDCAN_MspInit(FDCAN_HandleTypeDef* handle)
         __HAL_RCC_FDCAN_CONFIG(RCC_FDCANCLKSOURCE_PCLK1);
         __HAL_RCC_FDCAN_CLK_ENABLE();
 
-        rhs_hal_gpio_init_ex(&can1_rx_pin, RHSGpioModeAltFunctionPushPull, RHSGpioPullNo, RHSGpioSpeedHigh, RHSGpioAltFnUnused);
-        rhs_hal_gpio_init_ex(&can1_tx_pin, RHSGpioModeAltFunctionPushPull, RHSGpioPullNo, RHSGpioSpeedHigh, RHSGpioAltFnUnused);
-        LL_GPIO_SetAFPin_8_15(GPIOB, LL_GPIO_PIN_8, LL_GPIO_AF_3);
-        LL_GPIO_SetAFPin_8_15(GPIOB, LL_GPIO_PIN_9, LL_GPIO_AF_3);
+        rhs_hal_gpio_init_ex(&can1_rx_pin,
+                             RHSGpioModeAltFunctionPushPull,
+                             RHSGpioPullNo,
+                             RHSGpioSpeedHigh,
+                             RHSGpioAltFnFDCAN1);
+        rhs_hal_gpio_init_ex(&can1_tx_pin,
+                             RHSGpioModeAltFunctionPushPull,
+                             RHSGpioPullNo,
+                             RHSGpioSpeedHigh,
+                             RHSGpioAltFnFDCAN1);
     }
 }
 
@@ -71,7 +75,7 @@ void HAL_FDCAN_MspDeInit(FDCAN_HandleTypeDef* handle)
  * statistic: TX errors when the transmit error counter went up, RX errors otherwise. Call with interrupts masked. */
 static void can_count_errors(RHSHalCAN* can)
 {
-    uint32_t ecr    = can->rcan.handle.Instance->ECR;
+    uint32_t ecr    = can->handle.Instance->ECR;
     uint32_t errors = (ecr & FDCAN_ECR_CEL) >> FDCAN_ECR_CEL_Pos;
     uint8_t  tec    = (uint8_t) (ecr & FDCAN_ECR_TEC);
     if (tec > can->tec)
@@ -89,7 +93,7 @@ static void can_isr(void* context)
 {
     rhs_assert(context);
     RHSHalCAN*           can      = (RHSHalCAN*) context;
-    FDCAN_GlobalTypeDef* instance = can->rcan.handle.Instance;
+    FDCAN_GlobalTypeDef* instance = can->handle.Instance;
 
     uint32_t ir  = instance->IR & instance->IE;
     instance->IR = ir;  // write 1 to clear, before the callbacks so a frame arriving meanwhile raises the IRQ again
@@ -153,14 +157,131 @@ static void can_activate(RHSHalCANId id, uint32_t its, uint32_t buffer_its)
         rhs_hal_interrupt_set_isr(RHSHalInterruptIdFDCANIT0, can_isr, &rhs_hal_can[id]);
         rhs_hal_can[id].isr_set = true;
     }
-    rhs_assert(HAL_FDCAN_ActivateNotification(&rhs_hal_can[id].rcan.handle, its, buffer_its) == HAL_OK);
+    rhs_assert(HAL_FDCAN_ActivateNotification(&rhs_hal_can[id].handle, its, buffer_its) == HAL_OK);
 }
 
-/*********************************** CAN INIT ************************************/
+static bool can_start(FDCAN_HandleTypeDef* handle, FDCAN_GlobalTypeDef* instance, uint32_t baud)
+{
+    handle->Instance          = instance;
+    handle->Init.ClockDivider = FDCAN_CLOCK_DIV1;
+    handle->Init.FrameFormat  = FDCAN_FRAME_CLASSIC;
+    handle->Init.Mode         = FDCAN_MODE_NORMAL;
+
+    handle->Init.AutoRetransmission = ENABLE;
+    handle->Init.TransmitPause      = DISABLE;
+    handle->Init.ProtocolException  = DISABLE;
+
+    handle->Init.StdFiltersNbr   = 1;
+    handle->Init.ExtFiltersNbr   = 1;
+    handle->Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
+
+    if ((READ_REG(RCC->CCIPR2) & RCC_CCIPR2_FDCANSEL_Msk) != RCC_FDCANCLKSOURCE_PCLK1)
+    {
+        return false;
+    }
+
+    RHSHalCANTiming timing = {0};
+    if (!rhs_hal_can_calculate_timing(HAL_RCC_GetPCLK1Freq(), baud, &timing))
+    {
+        return false;
+    }
+    handle->Init.NominalPrescaler     = timing.prescaler;
+    handle->Init.NominalSyncJumpWidth = timing.sjw;
+    handle->Init.NominalTimeSeg1      = timing.bs1;
+    handle->Init.NominalTimeSeg2      = timing.bs2;
+
+    /* Classic-frame only: the data phase is unused, kept at its minimum valid configuration. */
+    handle->Init.DataPrescaler     = 1;
+    handle->Init.DataSyncJumpWidth = 1;
+    handle->Init.DataTimeSeg1      = 1;
+    handle->Init.DataTimeSeg2      = 1;
+
+    if (HAL_FDCAN_Init(handle) != HAL_OK)
+    {
+        return false;
+    }
+
+    /* No accepted-ID list/notification is configured by this module -- can_activate() (ISR-driven)
+       is how notifications get enabled, so neither is set up here, matching this module's behavior. */
+
+    return HAL_FDCAN_Start(handle) == HAL_OK;
+}
+
+static void can_stop(FDCAN_HandleTypeDef* handle)
+{
+    HAL_FDCAN_AbortTxRequest(handle, FDCAN_TX_BUFFER0 | FDCAN_TX_BUFFER1 | FDCAN_TX_BUFFER2);
+    HAL_FDCAN_Stop(handle);
+    HAL_FDCAN_DeInit(handle);
+}
+
+static bool can_send(FDCAN_HandleTypeDef* handle, RHSHalCANFrameType* frame)
+{
+    FDCAN_TxHeaderTypeDef tx_header = {0};
+
+    if (frame->type == FrameTypeStdID)
+    {
+        if (frame->id > 0x7FFU)
+        {
+            return false;
+        }
+        tx_header.IdType = FDCAN_STANDARD_ID;
+    }
+    else if (frame->type == FrameTypeExtID)
+    {
+        tx_header.IdType = FDCAN_EXTENDED_ID;
+    }
+    else
+    {
+        return false;
+    }
+
+    tx_header.TxFrameType         = frame->rtr ? FDCAN_REMOTE_FRAME : FDCAN_DATA_FRAME;
+    tx_header.DataLength          = frame->len;
+    tx_header.ErrorStateIndicator = FDCAN_ESI_PASSIVE;
+    tx_header.BitRateSwitch       = FDCAN_BRS_OFF;
+    tx_header.FDFormat            = FDCAN_CLASSIC_CAN;
+    tx_header.Identifier          = frame->id;
+
+    if (HAL_FDCAN_GetTxFifoFreeLevel(handle) == 0)
+    {
+        return false;
+    }
+
+    return HAL_FDCAN_AddMessageToTxFifoQ(handle, &tx_header, frame->payload) == HAL_OK;
+}
+
+static bool can_receive(FDCAN_HandleTypeDef* handle, RHSHalCANFrameType* frame)
+{
+    uint32_t fifo;
+    if (HAL_FDCAN_GetRxFifoFillLevel(handle, FDCAN_RX_FIFO0) != 0)
+    {
+        fifo = FDCAN_RX_FIFO0;
+    }
+    else if (HAL_FDCAN_GetRxFifoFillLevel(handle, FDCAN_RX_FIFO1) != 0)
+    {
+        fifo = FDCAN_RX_FIFO1;
+    }
+    else
+    {
+        return false;
+    }
+
+    FDCAN_RxHeaderTypeDef rx_header = {0};
+    if (HAL_FDCAN_GetRxMessage(handle, fifo, &rx_header, frame->payload) != HAL_OK)
+    {
+        return false;
+    }
+
+    frame->id   = rx_header.Identifier;
+    frame->len  = rx_header.DataLength;
+    frame->type = (rx_header.IdType == FDCAN_EXTENDED_ID) ? FrameTypeExtID : FrameTypeStdID;
+    frame->rtr  = rx_header.RxFrameType == FDCAN_REMOTE_FRAME;
+    return true;
+}
 
 void* rhs_hal_can_get_handle(RHSHalCANId id)
 {
-    return &rhs_hal_can[id].rcan.handle;
+    return &rhs_hal_can[id].handle;
 }
 
 bool rhs_hal_can_init(RHSHalCANId id, uint32_t baud)
@@ -168,7 +289,7 @@ bool rhs_hal_can_init(RHSHalCANId id, uint32_t baud)
     rhs_assert(id == RHSHalCANId1);
     rhs_assert(rhs_hal_can[id].enabled == false);
 
-    if (!rcan_start(&rhs_hal_can[id].rcan, (uint32_t) FDCAN1, baud))
+    if (!can_start(&rhs_hal_can[id].handle, FDCAN1, baud))
     {
         // No valid bit-timing exists for `baud` on this peripheral's clock -- a clean, recoverable
         // configuration failure, not a programming error, so the caller decides how to report it.
@@ -190,8 +311,8 @@ void rhs_hal_can_deinit(RHSHalCANId id)
         rhs_hal_interrupt_set_isr(RHSHalInterruptIdFDCANIT0, NULL, NULL);
         rhs_hal_can[id].isr_set = false;
     }
-    HAL_FDCAN_DeactivateNotification(&rhs_hal_can[id].rcan.handle, CAN_RX_ITS | CAN_TX_ITS | CAN_SCE_ITS);
-    rcan_stop(&rhs_hal_can[id].rcan);
+    HAL_FDCAN_DeactivateNotification(&rhs_hal_can[id].handle, CAN_RX_ITS | CAN_TX_ITS | CAN_SCE_ITS);
+    can_stop(&rhs_hal_can[id].handle);
 
     rhs_hal_can[id].rx_callback  = NULL;
     rhs_hal_can[id].tx_callback  = NULL;
@@ -214,14 +335,7 @@ bool rhs_hal_can_tx(RHSHalCANId id, RHSHalCANFrameType* frame)
     rhs_assert(id == RHSHalCANId1);
     rhs_assert(rhs_hal_can[id].enabled == true);
 
-    rcan_frame rcan_frame = {0};
-
-    rcan_frame.id   = frame->id;
-    rcan_frame.len  = frame->len;
-    rcan_frame.type = frame->type;
-    rcan_frame.rtr  = frame->rtr;
-    memcpy(rcan_frame.payload, frame->payload, frame->len);
-    if (rcan_send(&rhs_hal_can[id].rcan, &rcan_frame) == false)
+    if (can_send(&rhs_hal_can[id].handle, frame) == false)
     {
         rhs_hal_can[id].statistic.tx_ovfs++;
         return false;
@@ -263,17 +377,10 @@ bool rhs_hal_can_rx(RHSHalCANId id, RHSHalCANFrameType* frame)
     rhs_assert(id == RHSHalCANId1);
     rhs_assert(rhs_hal_can[id].enabled == true);
 
-    rcan_frame rcan_frame = {0};
-
-    if (rcan_receive(&rhs_hal_can[id].rcan, &rcan_frame) == false)
+    if (can_receive(&rhs_hal_can[id].handle, frame) == false)
     {
         return false;
     }
-    frame->id   = rcan_frame.id;
-    frame->len  = rcan_frame.len;
-    frame->type = rcan_frame.type;
-    frame->rtr  = rcan_frame.rtr;
-    memcpy(frame->payload, rcan_frame.payload, rcan_frame.len);
     rhs_hal_can[id].statistic.rx_msgs++;
     return true;
 }
@@ -292,4 +399,4 @@ RHSHalCANStatistic rhs_hal_can_get_statistic(RHSHalCANId id)
     return statistic;
 }
 
-#endif  // defined(RCAN_BACKEND_BXCANFD)
+#endif  // defined(RHS_HAL_CAN_BACKEND_BXCANFD)

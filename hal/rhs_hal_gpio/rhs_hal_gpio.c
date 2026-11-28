@@ -146,6 +146,24 @@ static uint32_t rhs_hal_gpio_pin_index(uint32_t pin)
 #define rhs_hal_gpio_exti_is_routed(port, pin) (true)
 #endif
 
+/* AFRL/AFRH (per-pin alternate function select) don't exist on F1 -- its legacy GPIO
+ * peripheral routes alternate functions via the whole-peripheral AFIO remap registers
+ * instead (see e.g. __HAL_AFIO_REMAP_CAN1_2()), which is a different mechanism entirely
+ * and stays the caller's responsibility. */
+#if !defined(STM32F103xE)
+static void rhs_hal_gpio_set_alt_fn(GPIO_TypeDef* port, uint32_t pin, RHSGpioAltFn alt_fn)
+{
+    if (pin <= LL_GPIO_PIN_7)
+    {
+        LL_GPIO_SetAFPin_0_7(port, pin, alt_fn);
+    }
+    else
+    {
+        LL_GPIO_SetAFPin_8_15(port, pin, alt_fn);
+    }
+}
+#endif
+
 static volatile RHSGpioInterrupt gpio_interrupt[GPIO_NUMBER];
 
 #if defined(STM32F765xx) || defined (STM32F103xE)
@@ -231,7 +249,9 @@ void rhs_hal_gpio_init_ex(const RHSGpioPin* gpio,
                           const RHSGpioSpeed speed,
                           const RHSGpioAltFn alt_fn)
 {
-    // TODO add  rhs_assert for unavaliable alt_fn or rhs_crash
+#if defined(STM32F103xE)
+    (void) alt_fn;  // F1 has no per-pin AF register, see rhs_hal_gpio_set_alt_fn()'s comment
+#endif
 
     const uint32_t exti_line = GET_EXTI_LINE(gpio->pin);
 
@@ -332,6 +352,9 @@ void rhs_hal_gpio_init_ex(const RHSGpioPin* gpio,
         case RHSGpioModeAltFunctionPushPull:
             LL_GPIO_SetPinOutputType(gpio->port, gpio->pin, LL_GPIO_OUTPUT_PUSHPULL);
             LL_GPIO_SetPinMode(gpio->port, gpio->pin, LL_GPIO_MODE_ALTERNATE);
+#if !defined(STM32F103xE)
+            rhs_hal_gpio_set_alt_fn(gpio->port, gpio->pin, alt_fn);
+#endif
             break;
         case RHSGpioModeOutputOpenDrain:
             LL_GPIO_SetPinOutputType(gpio->port, gpio->pin, LL_GPIO_OUTPUT_OPENDRAIN);
@@ -340,6 +363,9 @@ void rhs_hal_gpio_init_ex(const RHSGpioPin* gpio,
         case RHSGpioModeAltFunctionOpenDrain:
             LL_GPIO_SetPinOutputType(gpio->port, gpio->pin, LL_GPIO_OUTPUT_OPENDRAIN);
             LL_GPIO_SetPinMode(gpio->port, gpio->pin, LL_GPIO_MODE_ALTERNATE);
+#if !defined(STM32F103xE)
+            rhs_hal_gpio_set_alt_fn(gpio->port, gpio->pin, alt_fn);
+#endif
             break;
         case RHSGpioModeAnalog:
             // A pull would load the measured signal

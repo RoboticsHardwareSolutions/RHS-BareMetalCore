@@ -100,7 +100,9 @@ static void can_isr(void* context)
     }
     if (ir & FDCAN_IR_TC)
     {
-        can->statistic.tx_msgs++;
+        // tx_msgs is counted in rhs_hal_can_tx() itself, synchronously, the same way tx_ovfs
+        // already is -- not here, or a caller that also registers rhs_hal_can_tx_cmplt_cb()
+        // would double-count every frame.
         if (can->tx_callback)
         {
             can->tx_callback(can->tx_context);
@@ -224,6 +226,11 @@ bool rhs_hal_can_tx(RHSHalCANId id, RHSHalCANFrameType* frame)
         rhs_hal_can[id].statistic.tx_ovfs++;
         return false;
     }
+    // Counted here, synchronously, rather than in can_isr()'s FDCAN_IR_TC branch (which only
+    // runs at all if the caller registers rhs_hal_can_tx_cmplt_cb()) -- otherwise tx_msgs
+    // silently stays 0 forever for any caller that doesn't, same as usb_bridge_can.c's own
+    // CAN backend.
+    rhs_hal_can[id].statistic.tx_msgs++;
     return true;
 }
 

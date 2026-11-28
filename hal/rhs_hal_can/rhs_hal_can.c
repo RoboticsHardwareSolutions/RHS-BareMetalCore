@@ -6,7 +6,7 @@
 #include "stdbool.h"
 #include "rhs.h"
 #include "rhs_hal_can.h"
-#include "old_rhs_hal_gpio.h"
+#include "rhs_hal_gpio.h"
 #include "rhs_hal.h"
 
 #define TAG "rhs_hal_can"
@@ -41,8 +41,23 @@ static uint32_t HAL_RCC_CAN1_CLK_ENABLED = 0;
    PG10 == low  -> PA11 (RX) / PA12 (TX)
    PG10 == high -> PD0  (RX) / PD1  (TX)
    The selection is remembered here so MspDeInit deinits the right pins. */
-static GPIO_TypeDef* rhs_hal_can1_gpio_port = GPIOA;
-static uint16_t      rhs_hal_can1_gpio_pins = GPIO_PIN_11 | GPIO_PIN_12;
+static const RHSGpioPin can1_strap_pin = {.port = GPIOG, .pin = LL_GPIO_PIN_10};
+static const RHSGpioPin can1_pd0_pin   = {.port = GPIOD, .pin = LL_GPIO_PIN_0};
+static const RHSGpioPin can1_pd1_pin   = {.port = GPIOD, .pin = LL_GPIO_PIN_1};
+static const RHSGpioPin can1_pa11_pin  = {.port = GPIOA, .pin = LL_GPIO_PIN_11};
+static const RHSGpioPin can1_pa12_pin  = {.port = GPIOA, .pin = LL_GPIO_PIN_12};
+static const RHSGpioPin* rhs_hal_can1_rx_pin = &can1_pa11_pin;
+static const RHSGpioPin* rhs_hal_can1_tx_pin = &can1_pa12_pin;
+#elif defined(BMPLC_M)
+/* BMPLC_M: CAN1 fixed on PB8 (RX) / PB9 (TX), AFIO remap CAN1_2 -- F103 has no per-pin AF
+   number to set (unlike F4/F7/G0), the remap register alone selects the peripheral. */
+static const RHSGpioPin can1_m_rx_pin = {.port = GPIOB, .pin = LL_GPIO_PIN_8};
+static const RHSGpioPin can1_m_tx_pin = {.port = GPIOB, .pin = LL_GPIO_PIN_9};
+#elif defined(STM32F407xx) || defined(STM32F405xx)
+static const RHSGpioPin can1_f4_rx_pin = {.port = GPIOD, .pin = LL_GPIO_PIN_0};
+static const RHSGpioPin can1_f4_tx_pin = {.port = GPIOD, .pin = LL_GPIO_PIN_1};
+static const RHSGpioPin can2_f4_rx_pin = {.port = GPIOB, .pin = LL_GPIO_PIN_5};
+static const RHSGpioPin can2_f4_tx_pin = {.port = GPIOB, .pin = LL_GPIO_PIN_6};
 #endif
 
 void HAL_CAN_MspInit(CAN_HandleTypeDef* canHandle)
@@ -54,22 +69,26 @@ void HAL_CAN_MspInit(CAN_HandleTypeDef* canHandle)
 
         /* Check strap pin PG10 BEFORE configuring CAN1 pins:
            low  -> PA11/PA12, high -> PD0/PD1 */
-        gpio_init(PIN('G', 10), RHS_GPIO_MODE_INPUT, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_DOWN, 0);
-        if (gpio_read(PIN('G', 10)))
+        rhs_hal_gpio_init(&can1_strap_pin, RHSGpioModeInput, RHSGpioPullDown, RHSGpioSpeedHigh);
+        if (rhs_hal_gpio_read(&can1_strap_pin))
         {
             /* PG10 pulled to power -> CAN1 on PD0/PD1 */
-            gpio_init(PIN('D', 0), RHS_GPIO_MODE_AF, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 9);
-            gpio_init(PIN('D', 1), RHS_GPIO_MODE_AF, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 9);
-            rhs_hal_can1_gpio_port = GPIOD;
-            rhs_hal_can1_gpio_pins = GPIO_PIN_0 | GPIO_PIN_1;
+            rhs_hal_gpio_init_ex(&can1_pd0_pin, RHSGpioModeAltFunctionPushPull, RHSGpioPullNo, RHSGpioSpeedHigh, RHSGpioAltFnUnused);
+            rhs_hal_gpio_init_ex(&can1_pd1_pin, RHSGpioModeAltFunctionPushPull, RHSGpioPullNo, RHSGpioSpeedHigh, RHSGpioAltFnUnused);
+            LL_GPIO_SetAFPin_0_7(GPIOD, LL_GPIO_PIN_0, LL_GPIO_AF_9);
+            LL_GPIO_SetAFPin_0_7(GPIOD, LL_GPIO_PIN_1, LL_GPIO_AF_9);
+            rhs_hal_can1_rx_pin = &can1_pd0_pin;
+            rhs_hal_can1_tx_pin = &can1_pd1_pin;
         }
         else
         {
             /* PG10 not pulled -> CAN1 on PA11/PA12 */
-            gpio_init(PIN('A', 11), RHS_GPIO_MODE_AF, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 9);
-            gpio_init(PIN('A', 12), RHS_GPIO_MODE_AF, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 9);
-            rhs_hal_can1_gpio_port = GPIOA;
-            rhs_hal_can1_gpio_pins = GPIO_PIN_11 | GPIO_PIN_12;
+            rhs_hal_gpio_init_ex(&can1_pa11_pin, RHSGpioModeAltFunctionPushPull, RHSGpioPullNo, RHSGpioSpeedHigh, RHSGpioAltFnUnused);
+            rhs_hal_gpio_init_ex(&can1_pa12_pin, RHSGpioModeAltFunctionPushPull, RHSGpioPullNo, RHSGpioSpeedHigh, RHSGpioAltFnUnused);
+            LL_GPIO_SetAFPin_8_15(GPIOA, LL_GPIO_PIN_11, LL_GPIO_AF_9);
+            LL_GPIO_SetAFPin_8_15(GPIOA, LL_GPIO_PIN_12, LL_GPIO_AF_9);
+            rhs_hal_can1_rx_pin = &can1_pa11_pin;
+            rhs_hal_can1_tx_pin = &can1_pa12_pin;
         }
     }
 #elif defined(BMPLC_M)
@@ -78,8 +97,8 @@ void HAL_CAN_MspInit(CAN_HandleTypeDef* canHandle)
         __HAL_RCC_CAN1_CLK_ENABLE();
         /* CAN1 GPIO Configuration:
            PB8 -> CAN1_RX, PB9 -> CAN1_TX (AF remap CAN1_2) */
-        gpio_init(PIN('B', 8), RHS_GPIO_MODE_INPUT_FLOATING);
-        gpio_init(PIN('B', 9), RHS_GPIO_MODE_AF_PP_50MHZ);
+        rhs_hal_gpio_init(&can1_m_rx_pin, RHSGpioModeInput, RHSGpioPullNo, RHSGpioSpeedHigh);
+        rhs_hal_gpio_init_ex(&can1_m_tx_pin, RHSGpioModeAltFunctionPushPull, RHSGpioPullNo, RHSGpioSpeedHigh, RHSGpioAltFnUnused);
 
         __HAL_AFIO_REMAP_CAN1_2();
     }
@@ -95,8 +114,10 @@ void HAL_CAN_MspInit(CAN_HandleTypeDef* canHandle)
 
         /* CAN1 GPIO Configuration:
            PD0 -> CAN1_RX, PD1 -> CAN1_TX (AF9) */
-        gpio_init(PIN('D', 0), RHS_GPIO_MODE_AF, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 9);
-        gpio_init(PIN('D', 1), RHS_GPIO_MODE_AF, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 9);
+        rhs_hal_gpio_init_ex(&can1_f4_rx_pin, RHSGpioModeAltFunctionPushPull, RHSGpioPullNo, RHSGpioSpeedHigh, RHSGpioAltFnUnused);
+        rhs_hal_gpio_init_ex(&can1_f4_tx_pin, RHSGpioModeAltFunctionPushPull, RHSGpioPullNo, RHSGpioSpeedHigh, RHSGpioAltFnUnused);
+        LL_GPIO_SetAFPin_0_7(GPIOD, LL_GPIO_PIN_0, LL_GPIO_AF_9);
+        LL_GPIO_SetAFPin_0_7(GPIOD, LL_GPIO_PIN_1, LL_GPIO_AF_9);
     }
     else if (canHandle->Instance == CAN2)
     {
@@ -109,8 +130,10 @@ void HAL_CAN_MspInit(CAN_HandleTypeDef* canHandle)
 
         /* CAN2 GPIO Configuration:
            PB5 -> CAN2_RX, PB6 -> CAN2_TX (AF9) */
-        gpio_init(PIN('B', 5), RHS_GPIO_MODE_AF, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 9);
-        gpio_init(PIN('B', 6), RHS_GPIO_MODE_AF, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 9);
+        rhs_hal_gpio_init_ex(&can2_f4_rx_pin, RHSGpioModeAltFunctionPushPull, RHSGpioPullNo, RHSGpioSpeedHigh, RHSGpioAltFnUnused);
+        rhs_hal_gpio_init_ex(&can2_f4_tx_pin, RHSGpioModeAltFunctionPushPull, RHSGpioPullNo, RHSGpioSpeedHigh, RHSGpioAltFnUnused);
+        LL_GPIO_SetAFPin_0_7(GPIOB, LL_GPIO_PIN_5, LL_GPIO_AF_9);
+        LL_GPIO_SetAFPin_0_7(GPIOB, LL_GPIO_PIN_6, LL_GPIO_AF_9);
     }
 #    else
 #        error "No processor defined or not implemented"
@@ -128,14 +151,12 @@ void HAL_CAN_MspDeInit(CAN_HandleTypeDef* canHandle)
 
         /* Deinit the pins selected in MspInit by strap pin PG10:
            PD0/PD1 (PG10 high) or PA11/PA12 (PG10 low) */
-        HAL_GPIO_DeInit(rhs_hal_can1_gpio_port, rhs_hal_can1_gpio_pins);
+        rhs_hal_gpio_init_simple(rhs_hal_can1_rx_pin, RHSGpioModeAnalog);
+        rhs_hal_gpio_init_simple(rhs_hal_can1_tx_pin, RHSGpioModeAnalog);
     }
 #elif defined(BMPLC_M)
     if (canHandle->Instance == CAN1)
     {
-        /* USER CODE BEGIN CAN1_MspDeInit 0 */
-
-        /* USER CODE END CAN1_MspDeInit 0 */
         /* Peripheral clock disable */
         __HAL_RCC_CAN1_CLK_DISABLE();
 
@@ -143,7 +164,8 @@ void HAL_CAN_MspDeInit(CAN_HandleTypeDef* canHandle)
         PB8     ------> CAN_RX
         PB9     ------> CAN_TX
         */
-        HAL_GPIO_DeInit(GPIOB, GPIO_PIN_8 | GPIO_PIN_9);
+        rhs_hal_gpio_init_simple(&can1_m_rx_pin, RHSGpioModeAnalog);
+        rhs_hal_gpio_init_simple(&can1_m_tx_pin, RHSGpioModeAnalog);
     }
 #else
 #    if defined(STM32F407xx) || defined(STM32F405xx)
@@ -155,7 +177,8 @@ void HAL_CAN_MspDeInit(CAN_HandleTypeDef* canHandle)
         {
             __HAL_RCC_CAN1_CLK_DISABLE();
         }
-        HAL_GPIO_DeInit(GPIOD, GPIO_PIN_0 | GPIO_PIN_1);
+        rhs_hal_gpio_init_simple(&can1_f4_rx_pin, RHSGpioModeAnalog);
+        rhs_hal_gpio_init_simple(&can1_f4_tx_pin, RHSGpioModeAnalog);
     }
     else if (canHandle->Instance == CAN2)
     {
@@ -165,7 +188,8 @@ void HAL_CAN_MspDeInit(CAN_HandleTypeDef* canHandle)
         {
             __HAL_RCC_CAN1_CLK_DISABLE();
         }
-        HAL_GPIO_DeInit(GPIOB, GPIO_PIN_5 | GPIO_PIN_6);
+        rhs_hal_gpio_init_simple(&can2_f4_rx_pin, RHSGpioModeAnalog);
+        rhs_hal_gpio_init_simple(&can2_f4_tx_pin, RHSGpioModeAnalog);
     }
 #    else
 #        error "No processor defined or not implemented"
@@ -225,7 +249,7 @@ static void print_ecr(CAN_TypeDef* can)
     }
     if (lec == 0b100)
     {
-        RHS_LOG_E(TAG, "CAN%d Bit recessive error", can_num);
+        CAN_LOG_E(TAG, "CAN%d Bit recessive error", can_num);
         /* This occurs when the transmitter sends a dominant bit (logic ‘0’), but
     sees a recessive bit (logic ‘1’) on the bus. In CAN, a dominant bit
     “overwrites” a recessive one. So, if a transmitter trying to send ‘0’
@@ -264,20 +288,40 @@ static void can_sce_callback(void* context)
     uint8_t           can_num    = get_can_num_interface(can_handle);
     RHSHalCANSCEEvent event      = 0;
 
+    uint32_t ecr     = can_handle->ESR;
+    uint8_t  new_lec = (uint8_t) ((ecr >> 4) & 0x03);
+    uint8_t  new_tec = (uint8_t) ((ecr >> 16) & 0xFF);
+    uint8_t  new_rec = (uint8_t) ((ecr >> 24) & 0xFF);
+    // An error-passive node with nobody acking it re-raises the exact same error on every retry
+    // (thousands/s): every CAN_LOG_E below is gated on the error state actually having changed,
+    // so the one-liners here don't flood right alongside print_ecr()'s own detailed report.
+    // Side effects (flag clearing, statistics, the `event` bits for sce_callback) stay
+    // unconditional -- only the logging volume changes.
+    bool state_changed = (new_lec != can->lec) || (new_tec != can->tec) || (new_rec != can->rec);
+
     if (can_handle->MSR & CAN_MSR_ERRI)
     {
-        CAN_LOG_E("CAN%d ERRI", can_num);
+        if (state_changed)
+        {
+            CAN_LOG_E("CAN%d ERRI", can_num);
+        }
         can_handle->MSR = CAN_MSR_ERRI;
         event |= RHSHalCANSCEEventError;
     }
     if (can_handle->MSR & CAN_MSR_WKUI)
     {
-        CAN_LOG_E("CAN%d WKUI", can_num);
+        if (state_changed)
+        {
+            CAN_LOG_E("CAN%d WKUI", can_num);
+        }
         can_handle->MSR = CAN_MSR_WKUI;
     }
     if (can_handle->ESR & CAN_ESR_BOFF)
     {
-        CAN_LOG_E("CAN%d BOFF", can_num);
+        if (state_changed)
+        {
+            CAN_LOG_E("CAN%d BOFF", can_num);
+        }
         event |= RHSHalCANSCEEventBusOff;
     }
     uint32_t tsr = can_handle->TSR;
@@ -288,27 +332,42 @@ static void can_sce_callback(void* context)
 
         if (tsr & (CAN_TSR_ALST0 | CAN_TSR_ALST1 | CAN_TSR_ALST2))
         {
-            CAN_LOG_E("CAN%d Arbitration lost", can_num);
+            if (state_changed)
+            {
+                CAN_LOG_E("CAN%d Arbitration lost", can_num);
+            }
         }
         if (tsr & (CAN_TSR_TERR0 | CAN_TSR_TERR1 | CAN_TSR_TERR2))
         {
             // can_handle->TSR = CAN_TSR_ABRQ0;
             // can_handle->TSR = CAN_TSR_ABRQ1;
             // can_handle->TSR = CAN_TSR_ABRQ2;
-            CAN_LOG_E("CAN%d Transmission error", can_num);
+            if (state_changed)
+            {
+                CAN_LOG_E("CAN%d Transmission error", can_num);
+            }
             if (((can_handle->ESR >> 16) & 0xFF) >= 0x80)
             {
                 event |= RHSHalCANSCEEventTXPassive;
             }
         }
     }
-    else
+    else if (new_lec != 0)
     {
+        // A genuine bus/frame error (LEC != "No Error") not attributed to our own TX attempt
+        // via TSR -- i.e. noticed on the receive side. The previous blanket "not a TX error"
+        // else-branch also counted WKUI-only and BOFF-only SCE interrupts as rx_errs, even
+        // though neither is a receive error at all.
         can->statistic.rx_errs++;
     }
 
-    can->lec = (can_handle->ESR >> 4) & 0x03;
-    print_ecr(can_handle);
+    if (state_changed)
+    {
+        print_ecr(can_handle);
+        can->lec = new_lec;
+        can->tec = new_tec;
+        can->rec = new_rec;
+    }
 
     if (can->sce_callback)
     {
@@ -340,7 +399,9 @@ static void can_tx_callback(void* context)
     RHSHalCAN*   can        = (RHSHalCAN*) context;
     CAN_TypeDef* can_handle = can->rcan.handle.Instance;
 
-    can->statistic.tx_msgs++;
+    // tx_msgs is counted in rhs_hal_can_tx() itself, synchronously, the same way tx_ovfs
+    // already is -- not here, or a caller that also registers rhs_hal_can_tx_cmplt_cb()
+    // would double-count every frame.
     if (can_handle->TSR & (CAN_TSR_RQCP0 | CAN_TSR_RQCP1 | CAN_TSR_RQCP2))
     {
         if (can_handle->TSR & CAN_TSR_RQCP0)
@@ -491,6 +552,10 @@ bool rhs_hal_can_tx(RHSHalCANId id, RHSHalCANFrameType* frame)
         rhs_hal_can[id].statistic.tx_ovfs++;
         return false;
     }
+    // Counted here, synchronously, rather than in can_tx_callback() (which only runs at all if
+    // the caller registers rhs_hal_can_tx_cmplt_cb()) -- otherwise tx_msgs silently stays 0
+    // forever for any caller that doesn't, same as usb_bridge_can.c's own CAN backend.
+    rhs_hal_can[id].statistic.tx_msgs++;
     return true;
 }
 

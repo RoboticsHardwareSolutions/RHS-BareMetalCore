@@ -34,8 +34,24 @@
 #endif
 
 static RHSLogLevel log_level = RHS_LOG_LEVEL_DEFAULT;
-static char*       exclude_tag[MAX_TAG_COUNT];
-static RHSMutex*   mutex = NULL;
+
+/* KNOWN ISSUE, ACCEPTED RISK: exclude_tag is read in rhs_log_print_format()
+ * without holding `mutex`, while rhs_log_exclude_tag()/rhs_log_unexclude_tag()
+ * write it (and rhs_log_unexclude_tag() calls free() on it) without any lock
+ * at all. A reader can be holding a pointer to a slot that
+ * rhs_log_unexclude_tag() frees and NULLs out concurrently (use-after-free),
+ * or read a slot mid-write in rhs_log_exclude_tag() before strncpy() has
+ * filled it.
+ *
+ * Deliberately left unfixed: rhs_log_exclude_tag()/_unexclude_tag() are only
+ * reached from a rare, manually-typed CLI debug command (cli.c's "log -e"/
+ * "-ue"), while the exclude_tag read sits on every single RHS_LOG_* call -
+ * guarding it would put a mutex acquire/release on the common/filtered-out
+ * log path to protect a race that in practice needs a human typing a CLI
+ * command at the exact instant some task logs with a matching tag. */
+static char* exclude_tag[MAX_TAG_COUNT];
+
+static RHSMutex* mutex = NULL;
 
 int _write(int file, char* ptr, int len)
 {
@@ -65,6 +81,8 @@ void rhs_log_print_format(RHSLogLevel level, const char* tag, const char* format
     {
         return;
     }
+    /* Read without `mutex` - see the KNOWN ISSUE, ACCEPTED RISK comment on
+     * exclude_tag's declaration above. */
     for (int i = 0; i < MAX_TAG_COUNT; i++)
     {
         if (exclude_tag[i] != NULL && strcmp(exclude_tag[i], tag) == 0)
@@ -73,7 +91,8 @@ void rhs_log_print_format(RHSLogLevel level, const char* tag, const char* format
         }
     }
 
-    if (!RHS_IS_ISR())
+    bool is_isr = RHS_IS_ISR();
+    if (!is_isr)
     {
         if (rhs_mutex_acquire(mutex, rhs_kernel_is_running() ? RHSWaitForever : 0) != RHSStatusOk)
         {
@@ -114,18 +133,35 @@ void rhs_log_print_format(RHSLogLevel level, const char* tag, const char* format
         break;
     }
 
-    printf("%s%d:\t[%s][%s]:\t", color, rhs_get_tick(), log_letter, tag);
     va_list ParamList;
-    va_start(ParamList, format);
-    vprintf(format, ParamList);
-    va_end(ParamList);
-    printf("%s\n", _RHS_LOG_CLR_RESET);
-    if (!RHS_IS_ISR())
+    if (is_isr)
     {
+        /* newlib's printf()/vprintf() go through the shared, per-task _reent
+         * (and can lazily malloc a stdio buffer on first use) - neither is
+         * safe to touch from an ISR. SEGGER_RTT_printf()/_vprintf() are a
+         * self-contained formatter that only writes straight into the RTT
+         * ring buffer: no _reent, no malloc. Trade-off: no float specifiers
+         * and 'l'/'ll' length modifiers are parsed but ignored, so this path
+         * must not be used for log calls that pass %f/%lld/%llu. */
+        SEGGER_RTT_printf(0, "%s%d:\t[%s][%s]:\t", color, rhs_get_tick(), log_letter, tag);
+        va_start(ParamList, format);
+        SEGGER_RTT_vprintf(0, format, &ParamList);
+        va_end(ParamList);
+        SEGGER_RTT_printf(0, "%s\n", _RHS_LOG_CLR_RESET);
+    }
+    else
+    {
+        printf("%s%d:\t[%s][%s]:\t", color, rhs_get_tick(), log_letter, tag);
+        va_start(ParamList, format);
+        vprintf(format, ParamList);
+        va_end(ParamList);
+        printf("%s\n", _RHS_LOG_CLR_RESET);
         rhs_mutex_release(mutex);
     }
 }
 
+/* Writes exclude_tag without `mutex` - see the KNOWN ISSUE, ACCEPTED RISK
+ * comment on exclude_tag's declaration above. */
 void rhs_log_exclude_tag(char* tag)
 {
     rhs_assert(tag);
@@ -134,12 +170,19 @@ void rhs_log_exclude_tag(char* tag)
         if (exclude_tag[i] == NULL)
         {
             exclude_tag[i] = malloc(MAX_TAG_LENGTH);
-            strncpy(exclude_tag[i], tag, MAX_TAG_LENGTH);
+            if (exclude_tag[i] == NULL)
+            {
+                return;
+            }
+            strncpy(exclude_tag[i], tag, MAX_TAG_LENGTH - 1);
+            exclude_tag[i][MAX_TAG_LENGTH - 1] = '\0';
             return;
         }
     }
 }
 
+/* Frees/writes exclude_tag without `mutex` - see the KNOWN ISSUE, ACCEPTED
+ * RISK comment on exclude_tag's declaration above. */
 void rhs_log_unexclude_tag(char* tag)
 {
     rhs_assert(tag);

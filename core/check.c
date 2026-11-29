@@ -1,12 +1,11 @@
 #include <stdbool.h>
-#include <stdio.h>
 #include <string.h>
 #include "check.h"
 #include "stdint.h"
 #include "common.h"
 #include "kernel.h"
-#include "log.h"
 #include "rhs_hal_power.h"
+#include "SEGGER_RTT.h"
 #if defined(TIMESTAMPER_RTC)
 #    include "rhs_hal_rtc.h"
 #endif
@@ -47,15 +46,21 @@ static void rhs_save_stack_info(void)
     if (rhs_fault_frame != NULL)
     {
         const stack_ptr_t* f = (const stack_ptr_t*) rhs_fault_frame;
-        printf("r0=%08lX r1=%08lX r2=%08lX r3=%08lX r12=%08lX lr=%08lX pc=%08lX psr=%08lX\n",
-               (unsigned long) f->r0,
-               (unsigned long) f->r1,
-               (unsigned long) f->r2,
-               (unsigned long) f->r3,
-               (unsigned long) f->r12,
-               (unsigned long) f->lr,
-               (unsigned long) f->pc,
-               (unsigned long) f->psr);
+        /* SEGGER_RTT_printf(), not printf(): this can run from a real
+         * HardFault/BusFault/UsageFault/MemManage exception (see
+         * rhs_hal_interrupt.c), where touching newlib's shared _reent (or its
+         * lazy stdio-buffer _malloc_r()) is unsafe - same reasoning as
+         * log.c's ISR path. */
+        SEGGER_RTT_printf(0,
+                           "r0=%08lX r1=%08lX r2=%08lX r3=%08lX r12=%08lX lr=%08lX pc=%08lX psr=%08lX\n",
+                           (unsigned long) f->r0,
+                           (unsigned long) f->r1,
+                           (unsigned long) f->r2,
+                           (unsigned long) f->r3,
+                           (unsigned long) f->r12,
+                           (unsigned long) f->lr,
+                           (unsigned long) f->pc,
+                           (unsigned long) f->psr);
 
         if (rhs_log_save)
             rhs_log_save("r0=%08lX r1=%08lX r2=%08lX r3=%08lX r12=%08lX lr=%08lX pc=%08lX psr=%08lX",
@@ -121,12 +126,34 @@ _Noreturn void __rhs_crash_implementation(const char* file, int line, char* m)
     }
 #endif
     rhs_save_stack_info();
-    RHS_LOG_D("Assert", "Message: %s. Called from file: %s, line: %d\n", m, file, line);
+    /* Deliberately bypass RHS_LOG_D/rhs_log_print_format here: that path
+     * takes the log mutex (or, with IRQs already disabled, silently skips
+     * printing if the mutex is held) and can drop this message on a
+     * reentrant crash.
+     *
+     * SEGGER_RTT_printf(), not printf(): __rhs_crash_implementation runs
+     * directly as HardFault_Handler/BusFault_Handler/UsageFault_Handler/
+     * MemManage_Handler on a real fault (rhs_hal_interrupt.c), i.e. with
+     * RHS_IS_IRQ_MODE() true for the whole function, not just IRQ-masked -
+     * newlib's printf()/vprintf() touch the shared, per-task _reent (and can
+     * lazily malloc() a stdio buffer on first use), neither safe here, same
+     * as log.c's ISR path. It also avoids a hang on the software-assert
+     * path: this function keeps IRQs disabled (__disable_irq() above) for
+     * its whole duration, so if printf() ever needed memmgr.c's
+     * newlib_malloc_mutex, rhs_mutex_acquire()'s blocking wait could never
+     * be satisfied - the scheduler can't tick with interrupts globally
+     * masked. SEGGER_RTT_printf() touches neither _reent nor any mutex. */
+    SEGGER_RTT_printf(0,
+                       "%u:\t[D][Assert]:\tMessage: %s. Called from file: %s, line: %d\n",
+                       rhs_get_tick(),
+                       m,
+                       file,
+                       line);
 
-// Halt CPU (breakpoint) when hitting error, only apply for Cortex M3, M4, M7, M33. M55
-#if defined(__ARM_ARCH_7M__) || defined(__ARM_ARCH_7EM__) || defined(__ARM_ARCH_8M_MAIN__) ||                      \
-    defined(__ARM_ARCH_8_1M_MAIN__) || defined(__ARM7M__) || defined(__ARM7EM__) || defined(__ARM8M_MAINLINE__) || \
-    defined(__ARM8EM_MAINLINE__)
+// Halt CPU (breakpoint) when hitting error, only apply for Cortex M0, M0+, M3, M4, M7, M33, M55
+#if defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_7M__) || defined(__ARM_ARCH_7EM__) ||                           \
+    defined(__ARM_ARCH_8M_MAIN__) || defined(__ARM_ARCH_8_1M_MAIN__) || defined(__ARM6M__) || defined(__ARM7M__) || \
+    defined(__ARM7EM__) || defined(__ARM8M_MAINLINE__) || defined(__ARM8EM_MAINLINE__)
     bool debug = false;
 #    if defined(CoreDebug) && defined(CoreDebug_DHCSR_C_DEBUGEN_Msk)
     debug = (CoreDebug->DHCSR & CoreDebug_DHCSR_C_DEBUGEN_Msk) != 0U;

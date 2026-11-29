@@ -25,9 +25,26 @@ add_library(${PROJECT_NAME} STATIC
         core/critical.c
 )
 
-# link wrappers for getchar in log.c 
+# link wrappers for getchar in log.c
 target_link_options(${PROJECT_NAME} PUBLIC "-Wl,--wrap=getchar")
 target_sources(${PROJECT_NAME} PUBLIC ${CMAKE_BINARY_DIR}/applications.c)
+
+# core/memmgr.c's realloc() reaches into FreeRTOS's private per-block header to
+# recover the old block size (heap_2/heap_4/heap_5 share one BlockLink_t layout;
+# heap_1 and heap_3 have no such header at all). Surface the selected heap
+# variant to memmgr.c so switching FREERTOS_HEAP to an incompatible value fails
+# the build instead of silently corrupting memory at runtime.
+if(NOT DEFINED FREERTOS_HEAP)
+        message(FATAL_ERROR "FREERTOS_HEAP is not defined; required by core/memmgr.c's realloc() heap-header assumption")
+endif()
+# FREERTOS_HEAP is either a bare 1-5 digit or a path to a custom heap source
+# file (thirdparty/freertos/CMakeLists.txt's own convention). A path isn't a
+# valid integer token for memmgr.c's #if guard, so reject it here with a
+# clear message instead of a cryptic preprocessor syntax error at compile time.
+if(NOT FREERTOS_HEAP MATCHES "^[1-5]$")
+        message(FATAL_ERROR "FREERTOS_HEAP='${FREERTOS_HEAP}' is not a bare 1-5 digit (looks like a custom heap source path) - core/memmgr.c's realloc() assumes heap_2/heap_4/heap_5's BlockLink_t layout and can't validate a custom heap at compile time")
+endif()
+target_compile_definitions(${PROJECT_NAME} PRIVATE RHS_MEMMGR_FREERTOS_HEAP=${FREERTOS_HEAP})
 
 target_include_directories(
         ${PROJECT_NAME} PUBLIC

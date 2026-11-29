@@ -25,6 +25,8 @@ typedef struct
     bool             running;
     uint8_t          status_flags;
     SlcanReader      reader;
+    uint32_t         device_rx_drops_seen; /**< bridge->st.device_rx_drops last time can_on_events raised
+                                               SLCAN_STATUS_DATA_OVERRUN for it -- see can_on_events() */
 } UsbBridgeCan;
 
 static UsbBridgeCan* can_ctx(UsbBridge* bridge)
@@ -301,9 +303,14 @@ static void can_on_events(UsbBridge* bridge, uint32_t events)
     }
     if (events & UsbBridgeEvtDeviceRx)
     {
-        if (bridge->st.device_rx_drops != 0)
+        // Compare against the last value *this function* raised the flag for, not a bare
+        // != 0: device_rx_drops is a monotonic cumulative counter, so a bare != 0 check
+        // latches DATA_OVERRUN on every single RX event forever after the very first drop,
+        // even once the host has read F and no further drop has actually happened since.
+        if (bridge->st.device_rx_drops != can->device_rx_drops_seen)
         {
             can->status_flags |= SLCAN_STATUS_DATA_OVERRUN;
+            can->device_rx_drops_seen = bridge->st.device_rx_drops;
         }
         RHSHalCANFrameType frame;
         while (rhs_message_queue_get(can->rx_queue, &frame, 0) == RHSStatusOk)

@@ -78,12 +78,25 @@ typedef enum
 } RHSGpioSpeed;
 
 /**
- * Gpio alternate functions
+ * Gpio alternate function, named per peripheral -- only applied when mode is
+ * RHSGpioModeAltFunctionPushPull/OpenDrain; ignored for every other mode, so
+ * RHSGpioAltFnUnused is a valid placeholder there. Each named value is only
+ * declared on the chip(s) where that peripheral's AF number applies -- STM32F103xE
+ * has no per-pin AF register at all (alternate functions are routed via the
+ * whole-peripheral AFIO remap registers instead, e.g. __HAL_AFIO_REMAP_CAN1_2()),
+ * so none of the named values exist there; callers on that chip always pass
+ * RHSGpioAltFnUnused.
  */
 typedef enum
 {
-    RHSGpioAltFnUnused,
-    RHSGpioAltFnUSB
+    RHSGpioAltFnUnused = 0,
+#if defined(STM32F765xx) || defined(STM32F407xx) || defined(STM32F405xx)
+    RHSGpioAltFnCAN1 = LL_GPIO_AF_9,
+    RHSGpioAltFnCAN2 = LL_GPIO_AF_9,
+#endif
+#if defined(STM32G0B1xx)
+    RHSGpioAltFnFDCAN1 = LL_GPIO_AF_3,
+#endif
 } RHSGpioAltFn;
 
 /**
@@ -120,7 +133,7 @@ void rhs_hal_gpio_init(const RHSGpioPin* gpio,
  * @param mode  RHSGpioMode
  * @param pull  RHSGpioPull
  * @param speed RHSGpioSpeed
- * @param alt_fn RHSGpioSpeed
+ * @param alt_fn RHSGpioAltFn
  */
 void rhs_hal_gpio_init_ex(const RHSGpioPin* gpio,
                           const RHSGpioMode mode,

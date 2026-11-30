@@ -398,16 +398,20 @@ void rhs_hal_serial_async_rx_start(RHSHalSerial* serial, RHSHalSerialAsyncRxCall
     {
     case RHSHalSerialIdRS232:
         LL_USART_EnableIT_RXNE(RHS_INTERFACE_RS232);
-        rhs_hal_interrupt_set_isr(RHS_INTERRUPT_RS232, rhs_hal_rs232_irq_callback, serial);
+        // Highest (-> NVIC priority 7, see rhs_hal_interrupt.h): on BMPLC_M this ties with USB_LP_IRQn
+        // (lowered to 7 in rhs_hal_usb.c for the same reason) instead of losing to it outright at the
+        // default Normal level -- confirmed on hardware that a sustained USB OUT stream could otherwise
+        // starve this interrupt almost completely (see usb_bridge_serial.c's device->USB path).
+        rhs_hal_interrupt_set_isr_ex(RHS_INTERRUPT_RS232, RHSHalInterruptPriorityHighest, rhs_hal_rs232_irq_callback, serial);
         break;
     case RHSHalSerialIdRS485:
         LL_USART_EnableIT_RXNE(RHS_INTERFACE_RS485);
-        rhs_hal_interrupt_set_isr(RHS_INTERRUPT_RS485, rhs_hal_rs485_rx_irq_callback, serial);
+        rhs_hal_interrupt_set_isr_ex(RHS_INTERRUPT_RS485, RHSHalInterruptPriorityHighest, rhs_hal_rs485_rx_irq_callback, serial);
         break;
     case RHSHalSerialIdRS422:
 #if defined(BMPLC_M)
         LL_USART_EnableIT_RXNE(RHS_INTERFACE_RS422);
-        rhs_hal_interrupt_set_isr(RHS_INTERRUPT_RS422, rhs_hal_rs422_irq_callback, serial);
+        rhs_hal_interrupt_set_isr_ex(RHS_INTERRUPT_RS422, RHSHalInterruptPriorityHighest, rhs_hal_rs422_irq_callback, serial);
 #else
         rhs_hal_serial_rs422_unsupported();
 #endif

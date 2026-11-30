@@ -27,8 +27,8 @@ typedef struct
 /** Target specific part, all calls except unsupported() run in the bridge thread */
 typedef struct
 {
-    /** NULL when the target can run in @p mode on this board, otherwise the reason */
-    const char* (*unsupported)(UsbBridgeMode mode);
+    /** NULL when @p target can run in @p mode on this board, otherwise the reason */
+    const char* (*unsupported)(UsbBridgeTarget target, UsbBridgeMode mode);
     /** Bring USB and the device up, allocate bridge->backend */
     void (*start)(UsbBridge* bridge);
     /** Release USB and the device, free bridge->backend */

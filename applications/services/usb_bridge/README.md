@@ -16,6 +16,7 @@ other side (the device, the application or both).
 |---|---|---|---|
 | `UsbBridgeTargetCan` | CDC, SLCAN (python-can `interface="slcan"`) | `rhs_hal_can` | XL (bxCAN1 PD0/PD1, strap PG10 high), G0B1 (FDCAN1 PB8/PB9); M only app mode: CAN and USB share SRAM on STM32F103 |
 | `UsbBridgeTargetRs232` / `Rs485` | CDC, raw bytes; host line coding sets the UART baud | `rhs_hal_serial` | XL, M; App mode on every board |
+| `UsbBridgeTargetRs422` | CDC, raw bytes; host line coding sets the UART baud | `rhs_hal_serial` | M only -- RS422 does not exist on any other board (`rhs_hal_serial.h`'s `RHSHalSerialId` doc comment); App mode on every board |
 | `UsbBridgeTargetEth` | NCM network adapter, L2 frames | Ethernet MAC (mongoose STM32F driver), promiscuous | XL (`RHS_HAL_ETH`) |
 
 On BMPLC_XL with strap PG10 low PA11/PA12 belong to CAN1 and USB is off: `usb_bridge_start()` returns NULL.
@@ -39,7 +40,7 @@ In App mode the application is the other end of the host's adapter: a CAN node, 
 | `usb_bridge_stop(bridge)` | Stop, release USB and the device, free the handle |
 | `usb_bridge_get_config()` / `usb_bridge_get_state()` | Config; `UsbBridgeState`: open, baudrate, usb/device/app counters (frames for CAN/Eth, bytes for serial) |
 | `usb_bridge_set_can_callback()` / `usb_bridge_can_send()` | App side of the CAN target, `RHSHalCANFrameType` frames |
-| `usb_bridge_set_data_callback()` / `usb_bridge_data_send()` | App side of RS232/RS485 (bytes) and Eth (one L2 frame per call) |
+| `usb_bridge_set_data_callback()` / `usb_bridge_data_send()` | App side of RS232/RS485/RS422 (bytes) and Eth (one L2 frame per call) |
 
 Callbacks run in the bridge thread. `*_send()` from a callback sends right away, from another thread the data is
 queued (false when the queue is full). Sending to `UsbBridgePortDevice` in App mode fails.
@@ -100,7 +101,7 @@ reason -- see its module docstring.
 ## CLI
 
 ```
-usb can|rs232|rs485|eth [bridge|app|both] [baud]   start, default bridge, 500000 for CAN, 9600 for serial
+usb can|rs232|rs485|rs422|eth [bridge|app|both] [baud]   start, default bridge, 500000 for CAN, 9600 for serial
 usb stop
 usb state
 ```
@@ -128,6 +129,14 @@ mode echo application `usb_bridge_echo` (`RHS_TEST_USB_BRIDGE_APP`) with host te
 - `test_usb_bridge_can_bridge_bitrates.py` -- sweep of the standard SLCAN bitrates this bench pairing
   interoperates with (see "Bitrate limitations" above), BMPLC_XL only
 - `test_usb_bridge_can_bridge_stress.py` -- empirical throughput/burst/latency characterization, BMPLC_XL only
+- `test_usb_bridge_serial_bridge.py` / `test_usb_bridge_serial_both.py` -- RS232/RS485/RS422 Bridge / Both
+  (BridgeApp) end-to-end against the bench's `[iface.rs232]`/`[iface.rs485]`/`[iface.rs422]` adapters;
+  RS422 skipped on boards where it doesn't exist (BMPLC_XL)
+- `test_usb_bridge_serial_baud_matrix.py` -- baud rate x mode x channel combinatorial correctness sweep,
+  plus a through-the-bridge mid-session baud-switch test
+- `test_usb_bridge_serial_stress.py` -- large-volume (64 KiB+) bidirectional throughput/CRC32 integrity and
+  RX drop-counter overflow/recovery, no second-board generator needed (point-to-point byte stream, unlike
+  CAN's SLCAN hop)
 
 See `testbench/usb_bridge_hw.py`'s module docstring for the full fixture/env-var reference.
 

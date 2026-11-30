@@ -131,8 +131,9 @@ static void eth_stop(UsbBridge* bridge)
 
 /*********************************** BACKEND ************************************/
 
-static const char* eth_unsupported(UsbBridgeMode mode)
+static const char* eth_unsupported(UsbBridgeTarget target, UsbBridgeMode mode)
 {
+    UNUSED(target);
     UNUSED(mode);
     return NULL;
 }
@@ -244,8 +245,9 @@ const UsbBridgeBackend usb_bridge_eth_backend = {
 
 #else
 
-static const char* eth_unsupported(UsbBridgeMode mode)
+static const char* eth_unsupported(UsbBridgeTarget target, UsbBridgeMode mode)
 {
+    UNUSED(target);
     UNUSED(mode);
     return "not supported on this board: no Ethernet (RHS_HAL_ETH)";
 }

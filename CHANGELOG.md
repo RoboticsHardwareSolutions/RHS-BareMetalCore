@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## [0.2.1] - 2026-11-30
+### Added
+- `UsbBridgeTargetRs422`: `usb_bridge`'s serial backend now has RS232/RS485/RS422 as full bridge targets (not App-mode-only) -- RS422 only exists on BMPLC_M, rejected with a clear reason everywhere else (`usb_bridge_serial.c`'s `serial_unsupported()`, before `rhs_hal_serial_init()` would otherwise crash the board); CLI `usb rs422 [bridge|app|both] [baud]`
+- DMA RX for RS232/RS422 in `usb_bridge_serial.c` wherever the board has it (`uart_has_dma()`), on top of RS485-on-BMPLC_XL's existing DMA from `[0.2.0]`'s `rhs_hal_serial` redesign
+
+### Fixed
+- BMPLC_M: `USB_LP_IRQn` NVIC priority lowered from 5 to 7 (`rhs_hal_usb.c`), tied with `rhs_hal_serial`'s byte-mode RX interrupt (raised from the default/Normal priority to Highest, `rhs_hal_serial.c`) -- a continuously re-pending priority-5 USB interrupt always won NVIC's tie-break arbitration over a lower-urgency UART RX interrupt, which could silently drop almost all device->USB bytes under a sustained bidirectional load; confirmed on hardware (`usb_bridge_test`'s `test_concurrent_bidirectional_large_volume[rs232]` dropped to <1% delivery before this fix) and fixed by both equalizing the priority and moving RS232/RS422 to DMA RX (so the one interrupt that still matters is a low-rate "some data is ready" notification, not a per-byte one)
+- RS485 byte-mode RX (the one target that stays byte-mode everywhere by design, see `uart_has_dma()`'s doc comment): a byte delivered alongside `RHSHalSerialRxEventFrameError`/`NoiseError` is now dropped and counted (`device_errors`) instead of forwarded to the host -- releasing the DE pin after a transmission leaves an RS485 bus briefly undriven while the transceiver's own disable/enable propagation delay plays out, and most RS485 networks bias an undriven bus toward a level a UART samples as a spurious framed byte; confirmed on real hardware
+- `usb_bridge_serial.c`'s USB-originated write path (`serial_on_events()`) now also drains device RX once per USB chunk, belt-and-suspenders on top of DMA RX's own silicon-side capture (matters most for RS485-on-BMPLC_M, the one channel without DMA) -- guarded behind `usb_bridge_has_device()`, since an earlier version of this same change crashed on a NULL `rx_stream`/`serial` dereference in pure App mode
+
+### Documentation
+- `usb_bridge/README.md`: RS422 target row, CLI usage string, new serial Bridge/Both/baud-matrix/stress test files listed
+
 ## [0.2.0] - 2026-11-30
 ### Added
 - New `usb_bridge` service (`RHS_SERVICE_USB_BRIDGE`): one USB bridge with targets CAN (SLCAN over CDC), RS232, RS485 (raw bytes over CDC) and Eth (L2 frames over NCM, boards with `RHS_HAL_ETH`), and modes Bridge (USB <-> device), App (USB <-> application API) and Bridge+App; one bridge at a time; CLI `usb <target> [bridge|app|both] [baud]`, `usb stop`, `usb state`

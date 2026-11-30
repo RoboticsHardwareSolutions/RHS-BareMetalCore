@@ -25,6 +25,7 @@ static const UsbBridgeBackend* usb_bridge_backend(UsbBridgeTarget target)
         return &usb_bridge_can_backend;
     case UsbBridgeTargetRs232:
     case UsbBridgeTargetRs485:
+    case UsbBridgeTargetRs422:
         return &usb_bridge_serial_backend;
     case UsbBridgeTargetEth:
         return &usb_bridge_eth_backend;
@@ -35,7 +36,7 @@ static const UsbBridgeBackend* usb_bridge_backend(UsbBridgeTarget target)
 
 const char* usb_bridge_target_name(UsbBridgeTarget target)
 {
-    static const char* const names[] = {"can", "rs232", "rs485", "eth"};
+    static const char* const names[] = {"can", "rs232", "rs485", "rs422", "eth"};
     return target < sizeof(names) / sizeof(names[0]) ? names[target] : "?";
 }
 
@@ -48,7 +49,10 @@ const char* usb_bridge_mode_name(UsbBridgeMode mode)
 /* Frames for CAN and Eth, bytes for serial */
 static uint32_t usb_bridge_units(UsbBridge* bridge, size_t len)
 {
-    return (bridge->cfg.target == UsbBridgeTargetRs232 || bridge->cfg.target == UsbBridgeTargetRs485) ? len : 1;
+    return (bridge->cfg.target == UsbBridgeTargetRs232 || bridge->cfg.target == UsbBridgeTargetRs485 ||
+            bridge->cfg.target == UsbBridgeTargetRs422)
+               ? len
+               : 1;
 }
 
 void usb_bridge_notify(UsbBridge* bridge, uint32_t events)
@@ -312,7 +316,7 @@ const char* usb_bridge_check(const UsbBridgeConfig* cfg)
     {
         return "USB is not available (BMPLC_XL: strap PG10 low gives PA11/PA12 to CAN1)";
     }
-    const char* reason = backend->unsupported(cfg->mode);
+    const char* reason = backend->unsupported(cfg->target, cfg->mode);
     if (reason != NULL)
     {
         return reason;

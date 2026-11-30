@@ -53,7 +53,19 @@ void rhs_hal_usb_init(void)
     gpio_init(PIN('A', 11), RHS_GPIO_MODE_INPUT_FLOATING);  // D-
     gpio_init(PIN('A', 12), RHS_GPIO_MODE_INPUT_FLOATING);  // D+
 
-    NVIC_SetPriority(USB_LP_IRQn, NVIC_EncodePriority(NVIC_GetPriorityGrouping(), 5, 0));
+    // Was priority 5 (the most urgent level still safe for FreeRTOS ISR-safe calls, see
+    // rhs_hal_interrupt.h's RHSHalInterruptPriority doc comments) -- confirmed on hardware this starved
+    // rhs_hal_serial's byte-mode RX interrupt (registered at the Normal/Highest levels, which this
+    // peripheral family's priority formula can only push down to 7) under a sustained USB OUT stream: a
+    // continuously re-pending priority-5 USB interrupt always wins NVIC's priority arbitration over a
+    // pending priority-7+ UART interrupt, so UART RX could starve almost completely (usb_bridge's
+    // device->USB path dropped to <1% delivery under concurrent bidirectional load, see
+    // test_usb_bridge_serial_stress.py's test_concurrent_bidirectional_large_volume). Lowered to 7, tied
+    // with rhs_hal_serial's byte-mode RX (RHSHalInterruptPriorityHighest) -- same-priority pending
+    // interrupts don't preempt each other, so NVIC alternates between them instead of one starving the
+    // other. BMPLC_XL/G0B1's own main USB interrupt (OTG_FS_IRQn / USB_UCPD1_2_IRQn below) was already at
+    // priority 15 (lowest), so neither of those boards ever had this inversion -- this is BMPLC_M-only.
+    NVIC_SetPriority(USB_LP_IRQn, NVIC_EncodePriority(NVIC_GetPriorityGrouping(), 7, 0));
     NVIC_SetPriority(USB_HP_IRQn, NVIC_EncodePriority(NVIC_GetPriorityGrouping(), 15, 0));
     NVIC_SetPriority(OTG_FS_WKUP_IRQn, NVIC_EncodePriority(NVIC_GetPriorityGrouping(), 15, 0));
 

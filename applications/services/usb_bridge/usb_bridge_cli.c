@@ -1,4 +1,4 @@
-/* CLI command usb: usb can|rs232|rs485|eth [bridge|app|both] [baud], usb stop, usb state */
+/* CLI command usb: usb can|rs232|rs485|rs422|eth [bridge|app|both] [baud], usb stop, usb state */
 #include "usb_bridge_i.h"
 #include "cli.h"
 
@@ -11,7 +11,7 @@ static UsbBridge* cli_bridge = NULL;
 
 static void usb_bridge_cli_usage(void)
 {
-    printf("usb can|rs232|rs485|eth|ethernet [bridge|app|both] [baud] - start, default bridge\r\n");
+    printf("usb can|rs232|rs485|rs422|eth|ethernet [bridge|app|both] [baud] - start, default bridge\r\n");
     printf("usb stop | state\r\n");
 }
 
@@ -60,7 +60,7 @@ static void usb_bridge_cli_state(void)
 static void usb_bridge_cli(char* args, void* context)
 {
     UNUSED(context);
-    static const char* const targets[] = {"can", "rs232", "rs485", "eth"};
+    static const char* const targets[] = {"can", "rs232", "rs485", "rs422", "eth"};
     static const char* const modes[]   = {"bridge", "app", "both"};
 
     char* save  = NULL;

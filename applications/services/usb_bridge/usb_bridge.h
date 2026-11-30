@@ -13,6 +13,7 @@ typedef enum
     UsbBridgeTargetCan,   /**< CAN, host side SLCAN over USB CDC */
     UsbBridgeTargetRs232, /**< RS232, raw bytes over USB CDC */
     UsbBridgeTargetRs485, /**< RS485, raw bytes over USB CDC */
+    UsbBridgeTargetRs422, /**< RS422, raw bytes over USB CDC (boards with RS422: BMPLC_M only) */
     UsbBridgeTargetEth,   /**< Ethernet, L2 frames over USB NCM (boards with RHS_HAL_ETH) */
 } UsbBridgeTarget;
 
@@ -60,7 +61,8 @@ typedef struct
 /** Can @p cfg start now
  * @return NULL when it can, otherwise why not: USB not available (BMPLC_XL with strap PG10 low), another bridge
  *         running, or the target / mode is not supported on this board (no Ethernet, no UART: serial only in App
- *         mode, BMPLC_M: CAN only in App mode, CAN and USB share SRAM on STM32F103) */
+ *         mode, RS422 only exists on BMPLC_M, BMPLC_M: CAN only in App mode, CAN and USB share SRAM on
+ *         STM32F103) */
 const char* usb_bridge_check(const UsbBridgeConfig* cfg);
 
 /** Start a bridge. One bridge at a time.

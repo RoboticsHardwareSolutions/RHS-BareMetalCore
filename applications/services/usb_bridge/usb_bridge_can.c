@@ -259,8 +259,9 @@ static void slcan_handle(UsbBridge* bridge, const SlcanCmd* cmd)
 
 /*********************************** BACKEND ************************************/
 
-static const char* can_unsupported(UsbBridgeMode mode)
+static const char* can_unsupported(UsbBridgeTarget target, UsbBridgeMode mode)
 {
+    UNUSED(target);
 #if defined(STM32F103xE)
     // RM0008: USB and bxCAN share the dedicated 512-byte SRAM and cannot be used at the same time
     if (mode != UsbBridgeModeApp)

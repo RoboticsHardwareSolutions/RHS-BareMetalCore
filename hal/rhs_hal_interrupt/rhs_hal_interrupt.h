@@ -27,6 +27,7 @@ typedef enum
 
     /* DMA */
     RHSHalInterruptIdDMA1Stream3,
+    RHSHalInterruptIdDMA1Stream1, /* rhs_hal_serial: RS232 (USART3) RX */
     RHSHalInterruptIdDMA2Stream1,
     RHSHalInterruptIdDMA2Stream6,
 #elif defined(BMPLC_M)
@@ -41,8 +42,10 @@ typedef enum
     RHSHalInterruptIdUart5,
 
     /* DMA */
-    RHSHalInterruptIdDMA1Channel2,
-    RHSHalInterruptIdDMA1Channel3,
+    RHSHalInterruptIdDMA1Channel2, /* rhs_hal_serial: RS232 (USART3) TX */
+    RHSHalInterruptIdDMA1Channel3, /* rhs_hal_serial: RS232 (USART3) RX */
+    RHSHalInterruptIdDMA2Channel3, /* rhs_hal_serial: RS422 (UART4) RX */
+    RHSHalInterruptIdDMA2Channel5, /* rhs_hal_serial: RS422 (UART4) TX */
 #else
 
 #    if defined(STM32F765xx)

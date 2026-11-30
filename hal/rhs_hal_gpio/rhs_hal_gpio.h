@@ -93,6 +93,8 @@ typedef enum
 #if defined(STM32F765xx) || defined(STM32F407xx) || defined(STM32F405xx)
     RHSGpioAltFnCAN1 = LL_GPIO_AF_9,
     RHSGpioAltFnCAN2 = LL_GPIO_AF_9,
+    RHSGpioAltFnUSART3 = LL_GPIO_AF_7, /**< rhs_hal_serial RS232 */
+    RHSGpioAltFnUSART6 = LL_GPIO_AF_8, /**< rhs_hal_serial RS485 */
 #endif
 #if defined(STM32G0B1xx)
     RHSGpioAltFnFDCAN1 = LL_GPIO_AF_3,

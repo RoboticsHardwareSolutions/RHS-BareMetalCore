@@ -275,7 +275,13 @@ void rhs_hal_gpio_init_ex(const RHSGpioPin* gpio,
         LL_GPIO_SetPinSpeed(gpio->port, gpio->pin, LL_GPIO_SPEED_FREQ_HIGH);
         break;
     case RHSGpioSpeedVeryHigh:
+#if defined(STM32F103xE)
+        /* F1's GPIO speed field only has 3 levels (2/10/50 MHz) -- there is no 4th "very
+         * high" step on this family, unlike F7/G0. */
         rhs_crash("Gpio speed not supported");
+#else
+        LL_GPIO_SetPinSpeed(gpio->port, gpio->pin, LL_GPIO_SPEED_FREQ_VERY_HIGH);
+#endif
         break;
     }
 
@@ -350,6 +356,20 @@ void rhs_hal_gpio_init_ex(const RHSGpioPin* gpio,
             LL_GPIO_SetPinMode(gpio->port, gpio->pin, LL_GPIO_MODE_OUTPUT);
             break;
         case RHSGpioModeAltFunctionPushPull:
+            // On STM32F1, CNF+MODE share one packed register field, so SetPinOutputType/
+            // SetPinMode below are two separate read-modify-writes to it -- the pin passes
+            // through an intermediate "general-purpose push-pull output" state (CNF 00,
+            // MODE != 0) between them, before AF is selected. ODR defaults to 0, so without
+            // this, that window actively drives the pin LOW -- fine for a plain GPIO output,
+            // but every AF peripheral this is used for (UART TX, CAN TX) idles HIGH, so a few
+            // microseconds of LOW there can be sampled as a spurious start bit / dominant bit
+            // by whatever's listening on the other end (confirmed on real hardware: it showed
+            // up as a single garbage leading byte on a freshly-initialized UART4 TX line).
+            // Pre-driving ODR high makes that transient state idle-correct instead of wrong,
+            // regardless of exactly how the two writes below interleave. Harmless on F4/F7 too
+            // (MODER/AFR/OTYPER are separate registers there -- no such transient exists -- but
+            // setting ODR here is still the correct idle level to start from).
+            LL_GPIO_SetOutputPin(gpio->port, gpio->pin);
             LL_GPIO_SetPinOutputType(gpio->port, gpio->pin, LL_GPIO_OUTPUT_PUSHPULL);
             LL_GPIO_SetPinMode(gpio->port, gpio->pin, LL_GPIO_MODE_ALTERNATE);
 #if !defined(STM32F103xE)
@@ -361,6 +381,10 @@ void rhs_hal_gpio_init_ex(const RHSGpioPin* gpio,
             LL_GPIO_SetPinMode(gpio->port, gpio->pin, LL_GPIO_MODE_OUTPUT);
             break;
         case RHSGpioModeAltFunctionOpenDrain:
+            // Same reasoning as RHSGpioModeAltFunctionPushPull above -- ODR high keeps the
+            // F1 packed-register transient (and the open-drain "floating/pulled up" idle
+            // convention generally) from momentarily pulling the line low.
+            LL_GPIO_SetOutputPin(gpio->port, gpio->pin);
             LL_GPIO_SetPinOutputType(gpio->port, gpio->pin, LL_GPIO_OUTPUT_OPENDRAIN);
             LL_GPIO_SetPinMode(gpio->port, gpio->pin, LL_GPIO_MODE_ALTERNATE);
 #if !defined(STM32F103xE)

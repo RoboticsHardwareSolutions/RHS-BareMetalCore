@@ -62,6 +62,7 @@ const IRQn_Type rhs_hal_interrupt_irqn[RHSHalInterruptIdMax] = {
 
     /* DMA */
     [RHSHalInterruptIdDMA1Stream3] = DMA1_Stream3_IRQn,
+    [RHSHalInterruptIdDMA1Stream1] = DMA1_Stream1_IRQn,
     [RHSHalInterruptIdDMA2Stream1] = DMA2_Stream1_IRQn,
     [RHSHalInterruptIdDMA2Stream6] = DMA2_Stream6_IRQn,
 #elif defined(BMPLC_M)
@@ -73,6 +74,13 @@ const IRQn_Type rhs_hal_interrupt_irqn[RHSHalInterruptIdMax] = {
     [RHSHalInterruptIdUsart3] = USART3_IRQn,
     [RHSHalInterruptIdUart4]  = UART4_IRQn,
     [RHSHalInterruptIdUart5]  = UART5_IRQn,
+    /* DMA */
+    [RHSHalInterruptIdDMA1Channel2] = DMA1_Channel2_IRQn,
+    [RHSHalInterruptIdDMA1Channel3] = DMA1_Channel3_IRQn,
+    [RHSHalInterruptIdDMA2Channel3] = DMA2_Channel3_IRQn,
+    /* DMA2 Channel4/5 share one NVIC line on this family (RM0008) -- no DMA2_Channel5_IRQn
+     * exists; Channel4 is unused here, see DMA2_Channel4_5_IRQHandler() below. */
+    [RHSHalInterruptIdDMA2Channel5] = DMA2_Channel4_5_IRQn,
 #else
 
 #    if defined(STM32F765xx)
@@ -254,10 +262,25 @@ void USART3_IRQHandler(void)
     rhs_hal_interrupt_call(RHSHalInterruptIdUsart3);
 }
 
+/* USART 6 -- rhs_hal_serial RS485. Was entirely missing: RHSHalInterruptIdUsart6 was mapped
+ * to USART6_IRQn in the table above, but with no handler calling rhs_hal_interrupt_call()
+ * for it, USART6's vector fell through to the CMSIS Default_Handler, so RXNE never reached
+ * rhs_hal_rs485_rx_irq_callback() -- byte-mode RS485 RX on BMPLC_XL never worked. */
+void USART6_IRQHandler(void)
+{
+    rhs_hal_interrupt_call(RHSHalInterruptIdUsart6);
+}
+
 /* DMA 1 */
 void DMA1_Stream3_IRQHandler(void)
 {
     rhs_hal_interrupt_call(RHSHalInterruptIdDMA1Stream3);
+}
+
+/* rhs_hal_serial: RS232 (USART3) RX */
+void DMA1_Stream1_IRQHandler(void)
+{
+    rhs_hal_interrupt_call(RHSHalInterruptIdDMA1Stream1);
 }
 
 /* DMA 2 */
@@ -361,6 +384,33 @@ void UART4_IRQHandler(void)
 void UART5_IRQHandler(void)
 {
     rhs_hal_interrupt_call(RHSHalInterruptIdUart5);
+}
+
+/* DMA 1: rhs_hal_serial RS232 (USART3) TX/RX */
+void DMA1_Channel2_IRQHandler(void)
+{
+    rhs_hal_interrupt_call(RHSHalInterruptIdDMA1Channel2);
+}
+
+void DMA1_Channel3_IRQHandler(void)
+{
+    rhs_hal_interrupt_call(RHSHalInterruptIdDMA1Channel3);
+}
+
+/* DMA 2: rhs_hal_serial RS422 (UART4) RX/TX -- UART4 is the only non-USART1/2/3 peripheral
+ * with DMA on this family (RM0008); UART5 has no DMA support at all, hence RS485/M staying
+ * IRQ-only. */
+void DMA2_Channel3_IRQHandler(void)
+{
+    rhs_hal_interrupt_call(RHSHalInterruptIdDMA2Channel3);
+}
+
+/* Channel4 and Channel5 share this one NVIC line on STM32F103 (RM0008) -- nothing in this
+ * project uses Channel4, so dispatching unconditionally to Channel5's registered callback
+ * is correct as-is; revisit if a future Channel4 user needs to share this vector too. */
+void DMA2_Channel4_5_IRQHandler(void)
+{
+    rhs_hal_interrupt_call(RHSHalInterruptIdDMA2Channel5);
 }
 
 #elif defined(STM32G0B1xx)

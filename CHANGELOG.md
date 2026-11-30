@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## [Unreleased]
+## [0.2.0] - 2026-11-30
 ### Added
 - New `usb_bridge` service (`RHS_SERVICE_USB_BRIDGE`): one USB bridge with targets CAN (SLCAN over CDC), RS232, RS485 (raw bytes over CDC) and Eth (L2 frames over NCM, boards with `RHS_HAL_ETH`), and modes Bridge (USB <-> device), App (USB <-> application API) and Bridge+App; one bridge at a time; CLI `usb <target> [bridge|app|both] [baud]`, `usb stop`, `usb state`
 - `rhs_hal_can` on STM32G0B1 (FDCAN1 PB8/PB9 through rcan), in `rhs_hal_can_fdcan.c`; interrupt `RHSHalInterruptIdFDCANIT0`
@@ -8,6 +8,11 @@
 - `rhs_hal_usb_is_available()`: false on BMPLC_XL with strap PG10 low
 - `rhs_hal_usb_add_mount_callback()` / `rhs_hal_usb_remove_mount_callback()` / `rhs_hal_usb_is_mounted()`: USB mount state (host configured the device, bus not suspended) from the TinyUSB `tud_mount_cb` / `tud_umount_cb` / `tud_suspend_cb` / `tud_resume_cb`; without VBUS sensing a pulled cable is reported as unmounted through suspend; up to 4 subscribers
 - `usb_bridge_check()`: why a bridge cannot start; the CLI `usb` prints it, e.g. `error: eth bridge: not supported on this board: no Ethernet (RHS_HAL_ETH)` on G0B1 or `error: can bridge: ... CAN and USB share SRAM on STM32F103 ...` on BMPLC_M (CAN target there only in app mode)
+- `rhs_hal_serial` public API redesigned, `furi_hal_serial`-inspired: `rhs_hal_serial_configure_framing()` (data bits/parity/stop bits -- `rhs_hal_serial_init()` keeps defaulting to 8N1 until this is called, instead of only ever supporting 8N1), `rhs_hal_serial_enable_direction()` / `disable_direction()` (explicit half-duplex direction control, no-op on channels without a DE pin), pull-style `rhs_hal_serial_dma_rx()` (consumer-paced ring-buffer reads instead of a push-only DMA RX callback)
+- Real DMA TX/RX for RS232 (BMPLC_M + BMPLC_XL), RS422 (BMPLC_M), RS485 (BMPLC_XL) in `rhs_hal_serial`; RS485 on BMPLC_M stays IRQ-only by design (UART5 has no DMA request mapping on STM32F103, RM0008)
+- `RHSHalInterruptIdDMA1Stream1` / `DMA2Channel3` / `DMA2Channel5` and their ISR dispatch in `rhs_hal_interrupt`
+- `RHSGpioAltFnUSART3` / `USART6` in `rhs_hal_gpio`
+- `user_tests/serial_hal_test`: HIL coverage for `rhs_hal_serial` (RS232/RS485/RS422) on BMPLC_M and BMPLC_XL -- byte-mode and DMA TX/RX round-trip, multiple baud rates and live baud switching mid-session, non-default framing, DMA ring-buffer wraparound and sustained multi-KB volume (verified via a running CRC32, not a raw hex dump -- an unanchored RTT read can latch onto a stale leftover response from an earlier poll), RX event counters (Idle/FrameError via a deliberate `send_break()`), byte-mode RX software-queue overflow, two DMA channels running concurrently, `deinit()` racing an in-flight DMA TX, zero-baud rejection, repeated init/deinit
 
 ### Changed
 - **Breaking:** `usb_serial_bridge` and `net/usb_eth_bridge` replaced by `usb_bridge` (targets RS232/RS485 and Eth): `usb_serial_bridge_*` / `UsbSerialBridgeConfig` / `usb_eth_bridge_*` removed, CLI `usb_bridge -rs232|-rs485` and `usb_eth_bridge_app` replaced by `usb rs232|rs485|eth`; `RHS_SERVICE_USB_SERIAL_BRIDGE` / `RHS_SERVICE_USB_ETH_BRIDGE` map to `RHS_SERVICE_USB_BRIDGE` with a deprecation warning. Unimplemented `flow_pins` / `baudrate_mode` / `software_de_re` dropped
@@ -18,13 +23,20 @@
 - New `service_option()` CMake helper for optional services
 - **Breaking:** `usb_serial_enable/disable/set_config/get_config/get_state` renamed to `usb_serial_bridge_start/stop/set_config/get_config/get_state`, `UsbSerialConfig/State` to `UsbSerialBridgeConfig/State`, `EthPhyConfig` to `EthNetPhyConfig`, `od_common_defs.h` to `can_open_od.h`, CMake targets `cdc_net` and `can_open_srv` to `usb_cdc_net` and `can_open`
 - `net` no longer depends on the rhs checkout path (`CMAKE_SOURCE_DIR/thirdparty/rhs`)
+- **Breaking:** `rhs_hal_serial_tx()` returns `bool` (`false` on a bounded TXE/TC timeout) instead of `void`
+- `thirdparty/rserial` submodule removed entirely; `rhs_hal_serial` now drives UART/DMA registers directly through LL instead of going through it (nothing else in the module used HAL -- this was the only remaining `HAL_UART_Init`/`HAL_RS485Ex_Init` call site)
 
 ### Fixed
 - USB CDC stop hung on STM32F7: the USB clock was disabled before the TinyUSB task ran `tusb_deinit()`, the dwc2 core reset then waited forever
 - `can_open`: events arriving together (e.g. RX and TX) were dropped
+- `rhs_hal_serial` hardened after a dedicated review + HIL pass: RX IDLE/overrun/noise/framing-error flag handling on STM32F103, an unbounded `rhs_hal_serial_tx()` busy-wait with no timeout, an out-of-bounds array read on a bad channel id, an unclosed DMA TX left running across `deinit()`, a GPIO glitch during the AF-mode transition on STM32F103 that put a false low-level byte on idle-high UART/CAN TX lines, a missing `USART6_IRQHandler` (RS485 byte-mode RX never worked on BMPLC_XL before this), and an unimplemented `RHSGpioSpeedVeryHigh` on F7/G0
+- `rhs_hal_serial_dma_rx()` / `rhs_hal_serial_dma_rx_bytes_available()`: the RX ring buffer permanently stopped returning any new byte once the DMA's write position caught back up to the read position after exactly one full lap with nothing draining it in between -- the classic write-equals-read full-vs-empty ambiguity of a plain position-pair ring buffer. Switched to monotonic written/read byte counters (wrapped to capacity only when actually indexing into the buffer), which have no such ambiguity regardless of how many laps have happened
+- Restarting `rhs_hal_serial_async_tx_dma_start()` on an already-`_async_tx_dma_configure()`'d channel (same configuration, a new transfer) silently never completed after the first call on any backend (RS232 on both boards, RS422, RS485 on BMPLC_XL): the DMA stream/channel wasn't explicitly disabled before re-arming NDTR/M0AR for the next transfer
+- RS485 on BMPLC_M: the DE GPIO (PA15) was left at an undefined level after `rhs_hal_serial_init()` (mode configured, level never driven) -- could leave the device's own RS485 driver enabled, blocking/contending with anything the bus tried to send it afterwards; now explicitly driven low (receive) on every init, same guarantee the hardware-DE BMPLC_XL branch already gets for free
 
 ### Documentation
 - README for `cli`, `loader`, `notification`, `can_open`, `usb_bridge` and for the services layout
+- `rhs_hal_serial.h`: documented RX event contract (`rhs_hal_serial_async_rx()` must be called on `RHSHalSerialRxEventData`), and why NoiseError/OverrunError have no HIL regression coverage (no deterministic trigger reachable from a bench without modifying the test harness to deliberately violate the RX contract -- see `TODO.md`)
 
 ## [0.0.6] - 2026-06-21
 ### Added

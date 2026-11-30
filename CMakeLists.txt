@@ -23,6 +23,7 @@ add_library(${PROJECT_NAME} STATIC
         core/semaphore.c
         core/record.c
         core/critical.c
+        core/sysview.c
 )
 
 # link wrappers for getchar in log.c
@@ -113,6 +114,13 @@ target_link_libraries(${PROJECT_NAME}
         rhs_hal_cortex
         rhs_hal_power
 )
+
+if(RHS_SYSVIEW)
+        target_link_libraries(${PROJECT_NAME} PUBLIC SystemView)
+        if(RHS_SYSVIEW_DEVICE_NAME)
+                target_compile_definitions(${PROJECT_NAME} PRIVATE RHS_SYSVIEW_DEVICE_NAME="${RHS_SYSVIEW_DEVICE_NAME}")
+        endif()
+endif()
 
 add_subdirectory(hal)
 add_subdirectory(bsp)

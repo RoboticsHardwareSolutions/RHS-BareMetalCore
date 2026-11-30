@@ -24,6 +24,7 @@ include(thirdparty/rhs/rhs.cmake)
 - STM32_HAL ([STM32F1_HAL for example](https://github.com/STMicroelectronics/stm32f1xx-hal-driver))
 - [freertos-kernel](https://github.com/FreeRTOS/FreeRTOS-Kernel.git)
 - [RTT](https://github.com/SEGGERMicro/RTT.git)
+- [SystemView](https://github.com/SEGGERMicro/SystemView.git) (optional, only needed if `RHS_SYSVIEW` is `ON`)
 
 4. In `thirdparty/CMakeLists.txt`:
 ```cmake
@@ -60,6 +61,49 @@ target_include_directories(RTT
 ####################### RHS lib ############################
 add_subdirectory(rhs)
 ```
+
+4a. Optional: SEGGER SystemView (real-time scheduler/ISR trace over a second
+    RTT channel, decoded by the SystemView desktop app or any raw RTT
+    reader). Set `RHS_SYSVIEW ON` and `RHS_SYSVIEW_DEVICE_NAME` per board
+    (`toolchains/plc_m.cmake`/`plc_xl.cmake` already do this), then in
+    `thirdparty/CMakeLists.txt`, right after the RTT lib block:
+```cmake
+####################### SystemView lib ############################
+if(RHS_SYSVIEW)
+        add_library(SystemView STATIC
+                SystemView/SYSVIEW/SEGGER_SYSVIEW.c
+                SystemView/Sample/FreeRTOSV11/SEGGER_SYSVIEW_FreeRTOS.c
+        )
+        target_include_directories(SystemView PUBLIC
+                $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/SystemView/SYSVIEW>
+                $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/SystemView/SEGGER>
+                $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/SystemView/Sample/FreeRTOSV11>
+                # NOT SystemView/Config here -- a target's own include dirs
+                # outrank ones inherited from a dependency, so this would
+                # shadow the Core/Inc SEGGER_SYSVIEW_Conf.h override below
+                # with the vendored default. Global.h still reaches these
+                # sources via the freertos_kernel chain, correctly ordered
+                # after Core/Inc.
+        )
+        target_link_libraries(SystemView PRIVATE freertos_kernel RTT)
+        target_include_directories(freertos_config SYSTEM INTERFACE
+                ${CMAKE_CURRENT_SOURCE_DIR}/SystemView/SYSVIEW
+                ${CMAKE_CURRENT_SOURCE_DIR}/SystemView/SEGGER
+                ${CMAKE_CURRENT_SOURCE_DIR}/SystemView/Sample/FreeRTOSV11
+                ${CMAKE_CURRENT_SOURCE_DIR}/SystemView/Config
+                ${CMAKE_CURRENT_SOURCE_DIR}/RTT/RTT # SEGGER_RTT_ConfDefaults.h, needs RTT >= V8.58
+                ${CMAKE_CURRENT_SOURCE_DIR}/RTT/Config # SEGGER_RTT_Conf.h, pulled in by the above
+        )
+        target_compile_definitions(freertos_config INTERFACE RHS_SYSVIEW)
+endif()
+```
+    No RTT config change is needed — SystemView allocates its own up-buffer
+    (default 1024 B, raised to `RHS_SYSVIEW_BUFFER_SIZE` -- 64 KB on
+    BMPLC_XL -- in `Core/Inc/SEGGER_SYSVIEW_Conf.h`) through
+    `SEGGER_SYSVIEW_Init()`, called by `rhs_sysview_init()`
+    (`core/sysview.c`) from `main.c` right after `rhs_hal_init()` — that
+    ordering matters: `rhs_hal_cortex_init_early()` is what starts the DWT
+    cycle counter SystemView times events with.
 
 5. In the top `CMakeLists.txt`:
 

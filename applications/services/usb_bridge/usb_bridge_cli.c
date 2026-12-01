@@ -55,6 +55,13 @@ static void usb_bridge_cli_state(void)
            (unsigned long) st.device_tx_errors,
            (unsigned long) st.device_errors);
     printf("app rx: %lu, tx: %lu\r\n", (unsigned long) st.app_rx, (unsigned long) st.app_tx);
+    if (cfg.target == UsbBridgeTargetEth)
+    {
+        // Same reasoning as usb_bridge_echo.c's echo_state(): a host test waiting for the device/MAC
+        // side to be usable should poll this, not guess a fixed settle time (real autoneg against a
+        // switch varies, see usb_bridge_eth_link_up()'s own comment).
+        printf("link: %d\r\n", usb_bridge_eth_link_up(cli_bridge));
+    }
 }
 
 static void usb_bridge_cli(char* args, void* context)

@@ -14,6 +14,7 @@ typedef enum
     UsbBridgeEvtDeviceError   = (1 << 4),
     UsbBridgeEvtAppTx         = (1 << 5),
     UsbBridgeEvtLineCoding    = (1 << 6),
+    UsbBridgeEvtOpenChanged   = (1 << 7),
 } UsbBridgeEvt;
 
 /** Data queued by *_send() from another thread: a CAN frame or bytes */
@@ -53,7 +54,9 @@ struct UsbBridge
 
     UsbBridgeCanCallback  can_callback;
     UsbBridgeDataCallback data_callback;
+    UsbBridgeOpenCallback open_callback;
     void*                 app_context;
+    bool                  last_open;
 
     UsbBridgeState st;
 

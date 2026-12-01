@@ -1,16 +1,29 @@
-/* usb_bridge Eth target: L2 frames over USB NCM, the Ethernet MAC through the mongoose STM32F driver.
- * No IP stack on the device. The USB interface is switched to NCM and TinyUSB runs in the bridge thread (poll()).
+/* usb_bridge Eth target: L2 frames over USB NCM.
  *
- *   USB host -> tud_network_recv_cb() -> ETH TX (mg_tcpip_driver_stm32f.tx)
- *   ETH RX (DMA IRQ -> recv_queue) -> poll() -> USB TX (tud_network_xmit)
+ * Two independent halves, gated separately because they have different hardware requirements:
+ *  - USB/NCM side (TinyUSB NCM interface, rhs_hal_cdc_net single-slot ops, usb_cdc_enet_desc from the
+ *    usb_cdc_net service): needs RHS_HAL_ETH *or* RHS_SERVICE_USB_CDC_NET -- either already pulls in the NCM
+ *    descriptor/tinyusb sources (see thirdparty/CMakeLists.txt, rhs_hal_usb/CMakeLists.txt). This is all App
+ *    mode uses -- "the device is not used" (usb_bridge_has_device() is false for it), so App never touches the
+ *    MAC below and works the same on every board that has either prerequisite (BMPLC_M: RHS_SERVICE_USB_CDC_NET
+ *    ON, no RHS_HAL_ETH at all -- BMPLC_M has no Ethernet MAC; BMPLC_XL: both ON).
+ *  - Device side: the real Ethernet MAC through the mongoose STM32F driver. Only on boards with RHS_HAL_ETH
+ *    (no IP stack on the device -- the MAC is promiscuous so all LAN frames reach the host). Bridge/BridgeApp
+ *    need this half and are therefore unsupported without RHS_HAL_ETH; App does not need it.
  *
- * The MAC is promiscuous so all LAN frames reach the host. Only on boards with RHS_HAL_ETH. */
+ *   USB host -> tud_network_recv_cb() -> ETH TX (mg_tcpip_driver_stm32f.tx)              [Bridge/Both only]
+ *   ETH RX (DMA IRQ -> recv_queue) -> poll() -> USB TX (tud_network_xmit)                [Bridge/Both only]
+ *
+ * TinyUSB runs in the bridge thread (poll()). Boards with neither prerequisite (e.g. G0B1) get the "not
+ * supported" stub at the bottom -- same as before this file gained an unconditional App-mode path. */
 #include "usb_bridge_i.h"
 
-#if defined(RHS_HAL_ETH)
+#if defined(RHS_HAL_ETH) || defined(RHS_SERVICE_USB_CDC_NET)
 
-#    include "mongoose.h"
 #    include "rhs_hal_cdc_net.h"
+#    if defined(RHS_HAL_ETH)
+#        include "mongoose.h"
+#    endif
 
 #    define TAG "usb_bridge_eth"
 
@@ -18,19 +31,23 @@
 
 typedef struct
 {
+#    if defined(RHS_HAL_ETH)
     struct mg_tcpip_if                 eth_ifp; /**< ETH interface, for the driver only */
     struct mg_mgr                      eth_mgr; /**< Minimal mgr, never polled for IP */
     struct mg_tcpip_driver_stm32f_data eth_drv_data;
     bool                               eth_running;
     uint64_t                           last_1s;
-    RHSHalUsbInterface*                prev_usb_intf;
-    TudNetOps                          ops;
+#    endif
+    RHSHalUsbInterface* prev_usb_intf;
+    TudNetOps           ops;
 } UsbBridgeEth;
 
 static UsbBridgeEth* eth_ctx(UsbBridge* bridge)
 {
     return (UsbBridgeEth*) bridge->backend_ctx;
 }
+
+#    if defined(RHS_HAL_ETH)
 
 static void eth_send(UsbBridge* bridge, const uint8_t* frame, size_t len)
 {
@@ -45,6 +62,8 @@ static void eth_send(UsbBridge* bridge, const uint8_t* frame, size_t len)
         bridge->st.device_tx_errors++;
     }
 }
+
+#    endif  // defined(RHS_HAL_ETH)
 
 static void usb_send(UsbBridge* bridge, const uint8_t* frame, size_t len)
 {
@@ -61,7 +80,9 @@ static void usb_send(UsbBridge* bridge, const uint8_t* frame, size_t len)
             bridge->st.usb_tx_drops++;
             return;
         }
-        tud_task();
+        // bounded like eth_poll()'s: a plain tud_task() blocks until a USB event, which can overshoot
+        // ETH_USB_TX_TIMEOUT_MS arbitrarily -- the deadline above is only checked between returns
+        tud_task_ext(10, false);
     }
     tud_network_xmit((void*) frame, (uint16_t) len);
     bridge->st.usb_tx++;
@@ -73,10 +94,12 @@ static bool eth_usb_recv_cb(const uint8_t* buf, uint16_t len, void* context)
 {
     UsbBridge* bridge = (UsbBridge*) context;
     bridge->st.usb_rx++;
+#    if defined(RHS_HAL_ETH)
     if (usb_bridge_has_device(bridge))
     {
         eth_send(bridge, buf, len);
     }
+#    endif
     usb_bridge_app_deliver_data(bridge, UsbBridgePortUsb, buf, len);
     tud_network_recv_renew();
     return true;
@@ -94,6 +117,8 @@ static uint16_t eth_usb_xmit_cb(uint8_t* dst, void* ref, uint16_t arg, void* con
     memcpy(dst, ref, arg);
     return arg;
 }
+
+#    if defined(RHS_HAL_ETH)
 
 static void eth_start(UsbBridge* bridge)
 {
@@ -123,19 +148,29 @@ static void eth_stop(UsbBridge* bridge)
     {
         return;
     }
-    mg_tcpip_free(&eth->eth_ifp);
-    mg_mgr_free(&eth->eth_mgr);
+
     rhs_hal_eth_deinit();  // disable IRQ, clocks, reset GPIO
+    mg_mgr_free(&eth->eth_mgr);
     eth->eth_running = false;
 }
+
+#    endif  // defined(RHS_HAL_ETH)
 
 /*********************************** BACKEND ************************************/
 
 static const char* eth_unsupported(UsbBridgeTarget target, UsbBridgeMode mode)
 {
     UNUSED(target);
+#    if defined(RHS_HAL_ETH)
     UNUSED(mode);
     return NULL;
+#    else
+    if (mode != UsbBridgeModeApp)
+    {
+        return "not supported on this board: no Ethernet MAC (RHS_HAL_ETH), only app mode (USB NCM, no device-side bridging)";
+    }
+    return NULL;
+#    endif
 }
 
 static void eth_backend_start(UsbBridge* bridge)
@@ -143,10 +178,12 @@ static void eth_backend_start(UsbBridge* bridge)
     UsbBridgeEth* eth   = calloc(1, sizeof(UsbBridgeEth));
     bridge->backend_ctx = eth;
 
+#    if defined(RHS_HAL_ETH)
     if (usb_bridge_has_device(bridge))
     {
         eth_start(bridge);
     }
+#    endif
 
     eth->prev_usb_intf = rhs_hal_usb_get_interface();
     rhs_hal_usb_set_interface(&usb_cdc_enet_desc, NULL);
@@ -171,7 +208,13 @@ static void eth_backend_stop(UsbBridge* bridge)
     rhs_hal_cdc_net_clear();
     tusb_deinit(0);
     rhs_hal_usb_set_interface(eth->prev_usb_intf, eth->prev_usb_intf ? eth->prev_usb_intf->context : NULL);
+    if (eth->prev_usb_intf == NULL)
+    {
+        rhs_hal_usb_reinit();
+    }
+#    if defined(RHS_HAL_ETH)
     eth_stop(bridge);
+#    endif
 
     free(eth);
     bridge->backend_ctx = NULL;
@@ -186,6 +229,7 @@ static void eth_on_events(UsbBridge* bridge, uint32_t events)
 
 static void eth_poll(UsbBridge* bridge)
 {
+#    if defined(RHS_HAL_ETH)
     UsbBridgeEth* eth = eth_ctx(bridge);
 
     if (eth->eth_running)
@@ -217,8 +261,9 @@ static void eth_poll(UsbBridge* bridge)
             mg_queue_del(&eth->eth_ifp.recv_queue, len);
         }
     }
+#    endif  // defined(RHS_HAL_ETH)
 
-    tud_task();
+    tud_task_ext(10, false);
     bridge->st.open = tud_ready();
 }
 
@@ -228,32 +273,51 @@ static void eth_app_send(UsbBridge* bridge, uint8_t to, const uint8_t* data, siz
     {
         usb_send(bridge, data, len);
     }
+#    if defined(RHS_HAL_ETH)
     if (to & UsbBridgePortDevice)
     {
         eth_send(bridge, data, len);
     }
+#    endif
+}
+
+bool usb_bridge_eth_link_up(UsbBridge* bridge)
+{
+#    if defined(RHS_HAL_ETH)
+    UsbBridgeEth* eth = eth_ctx(bridge);
+    return eth != NULL && eth->eth_running && eth->eth_ifp.state >= MG_TCPIP_STATE_UP;
+#    else
+    UNUSED(bridge);
+    return false;
+#    endif
 }
 
 const UsbBridgeBackend usb_bridge_eth_backend = {
     .unsupported = eth_unsupported,
-    .start     = eth_backend_start,
-    .stop      = eth_backend_stop,
-    .on_events = eth_on_events,
-    .app_send  = eth_app_send,
-    .poll      = eth_poll,
+    .start       = eth_backend_start,
+    .stop        = eth_backend_stop,
+    .on_events   = eth_on_events,
+    .app_send    = eth_app_send,
+    .poll        = eth_poll,
 };
 
-#else
+#else  // !RHS_HAL_ETH && !RHS_SERVICE_USB_CDC_NET: no Ethernet MAC, no USB NCM infrastructure either
 
 static const char* eth_unsupported(UsbBridgeTarget target, UsbBridgeMode mode)
 {
     UNUSED(target);
     UNUSED(mode);
-    return "not supported on this board: no Ethernet (RHS_HAL_ETH)";
+    return "not supported on this board: no Ethernet (RHS_HAL_ETH / RHS_SERVICE_USB_CDC_NET)";
+}
+
+bool usb_bridge_eth_link_up(UsbBridge* bridge)
+{
+    UNUSED(bridge);
+    return false;
 }
 
 const UsbBridgeBackend usb_bridge_eth_backend = {
     .unsupported = eth_unsupported,
 };
 
-#endif  // defined(RHS_HAL_ETH)
+#endif  // defined(RHS_HAL_ETH) || defined(RHS_SERVICE_USB_CDC_NET)

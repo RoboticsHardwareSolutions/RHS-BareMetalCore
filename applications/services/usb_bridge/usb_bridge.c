@@ -11,7 +11,7 @@
 
 #define USB_BRIDGE_ALL_EVENTS                                                                                 \
     (UsbBridgeEvtStop | UsbBridgeEvtUsbRx | UsbBridgeEvtDeviceRx | UsbBridgeEvtDeviceError | UsbBridgeEvtAppTx | \
-     UsbBridgeEvtLineCoding)
+     UsbBridgeEvtLineCoding | UsbBridgeEvtOpenChanged)
 #define USB_BRIDGE_BACKEND_EVENTS \
     (UsbBridgeEvtUsbRx | UsbBridgeEvtDeviceRx | UsbBridgeEvtDeviceError | UsbBridgeEvtLineCoding)
 
@@ -78,6 +78,10 @@ static void cdc_on_ctrl_line(void* context, CdcCtrlLine ctrl_lines)
     if (bridge->cfg.target != UsbBridgeTargetCan)
     {
         bridge->st.open = (ctrl_lines & CdcCtrlLineDTR) != 0;
+        // This callback runs in TinyUSB's own task context, not the bridge thread, and otherwise never
+        // wakes the worker -- without this notify, usb_bridge_worker()'s open_callback edge detector
+        // (below) would only run whenever some unrelated event next happened to wake it anyway.
+        usb_bridge_notify(bridge, UsbBridgeEvtOpenChanged);
     }
 }
 
@@ -255,6 +259,15 @@ bool usb_bridge_data_send(UsbBridge* bridge, uint8_t to, const uint8_t* data, si
     return usb_bridge_app_send(bridge, to, data, len);
 }
 
+void usb_bridge_set_open_callback(UsbBridge* bridge, UsbBridgeOpenCallback callback, void* context)
+{
+    rhs_assert(bridge);
+    RHS_CRITICAL_ENTER();
+    bridge->open_callback = callback;
+    bridge->app_context   = context;
+    RHS_CRITICAL_EXIT();
+}
+
 /*********************************** WORKER ************************************/
 
 static int32_t usb_bridge_worker(void* context)
@@ -296,6 +309,14 @@ static int32_t usb_bridge_worker(void* context)
         {
             bridge->backend->poll(bridge);
             rhs_delay_tick(0);
+        }
+        if (bridge->st.open != bridge->last_open)
+        {
+            bridge->last_open = bridge->st.open;
+            if (bridge->open_callback != NULL)
+            {
+                bridge->open_callback(bridge->st.open, bridge->app_context);
+            }
         }
         usb_bridge_cdc_flush(bridge);
     }

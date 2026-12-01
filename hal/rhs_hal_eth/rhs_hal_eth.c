@@ -23,7 +23,8 @@ void rhs_hal_eth_init(void)
         // 11 is the Ethernet function
         gpio_init(pins[i], RHS_GPIO_MODE_AF, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 11);
     }
-    NVIC_EnableIRQ(ETH_IRQn);                // Setup Ethernet IRQ handler
+    NVIC_EnableIRQ(ETH_IRQn);  // Setup Ethernet IRQ handler
+    RCC->APB2ENR |= RCC_APB2ENR_SYSCFGEN;
     SYSCFG->PMC |= SYSCFG_PMC_MII_RMII_SEL;  // Use RMII. Goes first!
 
     // Enable Ethernet MAC clocks

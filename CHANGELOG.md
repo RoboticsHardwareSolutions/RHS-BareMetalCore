@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## [0.2.2] - 2026-12-01
+### Added
+- `usb_bridge`'s Eth target now works in App mode on boards without a physical Ethernet MAC (`RHS_SERVICE_USB_CDC_NET` alone is enough -- e.g. BMPLC_M): the USB/NCM half and the device/MAC half are gated separately in `usb_bridge_eth.c`, and a mode-aware `eth_unsupported()` rejects Bridge/BridgeApp with a clear reason instead of compiling the whole target out
+- `usb_bridge_eth_link_up()` (`usb_bridge.h`) plus a `link:` line in `usb state` / `usb_bridge_echo state`: the real PHY link state for callers that need to wait for the device side to be usable -- autonegotiation against a real switch takes seconds and varies per port, so a fixed settle delay is the wrong tool (found the hard way on the HIL bench)
+- `usb_bridge_set_open_callback()` / `UsbBridgeOpenCallback` (`usb_bridge.h`): fires from the bridge thread on every `UsbBridgeState.open` edge (serial DTR, SLCAN open/close, Eth USB-network up), so applications stop polling `usb_bridge_get_state()`; new internal `UsbBridgeEvtOpenChanged` wakes the worker when the edge happens on TinyUSB's own task context
+
+### Fixed
+- `rhs_hal_eth_init()` never enabled SYSCFG's APB2 clock before writing `SYSCFG_PMC_MII_RMII_SEL`, so on a cold boot the RMII selection was silently dropped and the MAC stayed in MII mode -- `ETH->DMABMR`'s software reset then never self-cleared and `eth_start()` hung forever (confirmed on BMPLC_XL; every mongoose F4/F7 tutorial enables this clock first, this file never did)
+- `usb_bridge`'s `eth_stop()` double-freed `eth_ifp.recv_queue.buf`/`tx.buf` by calling `mg_tcpip_free()` and then `mg_mgr_free()` (which already calls `mg_tcpip_free()` internally) -- FreeRTOS Assert in `heap_4.c` on `usb stop`; same bug class as the earlier `usb_bridge_echo` "eth ip" fix, confirmed independently on the real-MAC path
+- `eth_stop()` (`usb_bridge_eth.c`) and `eth_net_stop()` (`eth_net.c`) freed mongoose's receive queue while `ETH_IRQn` was still enabled: the promiscuous MAC keeps delivering bench broadcast traffic into the just-freed heap, corrupting it -- a delayed HardFault in FreeRTOS queue internals when the next bridge target started (100% reproducible on eth -> rs232 switching). Both now disable the MAC/IRQ first, free second
+- `eth_backend_stop()` (`usb_bridge_eth.c`) restores USB correctly when nothing was active before Eth: `rhs_hal_usb_reinit()` provides the disconnect pulse the host needs (interface now disappears in ~1.2 s instead of a 30-90 s "stopped responding" timeout), and deliberately does NOT call `tusb_init()` -- nothing would pump `tud_task()` for it, and the stale half-initialized instance broke the next target's own `tusb_init()` (host never saw a working CDC-ACM device)
+- `eth_poll()` and `usb_send()` (`usb_bridge_eth.c`) now use `tud_task_ext(10, false)` instead of the indefinitely-blocking `tud_task()`: the bridge worker services the app queue only between polls, so a quiet USB link parked it until the host happened to send something -- application->device frames sat in the queue for seconds (confirmed on BMPLC_XL, Both mode), and `usb_send()`'s 100 ms deadline could be overshot arbitrarily for the same reason
+
 ## [0.2.1] - 2026-11-30
 ### Added
 - `UsbBridgeTargetRs422`: `usb_bridge`'s serial backend now has RS232/RS485/RS422 as full bridge targets (not App-mode-only) -- RS422 only exists on BMPLC_M, rejected with a clear reason everywhere else (`usb_bridge_serial.c`'s `serial_unsupported()`, before `rhs_hal_serial_init()` would otherwise crash the board); CLI `usb rs422 [bridge|app|both] [baud]`

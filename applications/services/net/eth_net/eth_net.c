@@ -131,6 +131,6 @@ void eth_net_stop(Net* net)
     rhs_assert(app);
     net_stop(net);
     rhs_thread_join(app->net.thread);
-    eth_net_free(app);
     rhs_hal_eth_deinit();
+    eth_net_free(app);
 }

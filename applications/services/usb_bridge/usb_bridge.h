@@ -62,7 +62,8 @@ typedef struct
  * @return NULL when it can, otherwise why not: USB not available (BMPLC_XL with strap PG10 low), another bridge
  *         running, or the target / mode is not supported on this board (no Ethernet, no UART: serial only in App
  *         mode, RS422 only exists on BMPLC_M, BMPLC_M: CAN only in App mode, CAN and USB share SRAM on
- *         STM32F103) */
+ *         STM32F103, Eth Bridge/BridgeApp only on boards with a real Ethernet MAC (RHS_HAL_ETH) -- Eth App mode
+ *         needs no MAC and works wherever RHS_HAL_ETH or RHS_SERVICE_USB_CDC_NET is on, e.g. BMPLC_M) */
 const char* usb_bridge_check(const UsbBridgeConfig* cfg);
 
 /** Start a bridge. One bridge at a time.
@@ -75,6 +76,12 @@ void usb_bridge_stop(UsbBridge* bridge);
 void usb_bridge_get_config(UsbBridge* bridge, UsbBridgeConfig* cfg);
 
 void usb_bridge_get_state(UsbBridge* bridge, UsbBridgeState* state);
+
+/** Eth target only: true once the real link (RHS_HAL_ETH's PHY) is up. Always false for every other
+ * target/board -- see usb_bridge_eth.c for why this needs its own accessor instead of UsbBridgeState's
+ * device_tx_errors alone: a caller waiting for the device side to be usable should poll this, not
+ * guess a fixed settle time. */
+bool usb_bridge_eth_link_up(UsbBridge* bridge);
 
 const char* usb_bridge_target_name(UsbBridgeTarget target);
 
@@ -97,3 +104,11 @@ typedef void (*UsbBridgeDataCallback)(UsbBridgePort from, const uint8_t* data, s
 void usb_bridge_set_data_callback(UsbBridge* bridge, UsbBridgeDataCallback callback, void* context);
 
 bool usb_bridge_data_send(UsbBridge* bridge, uint8_t to, const uint8_t* data, size_t len);
+
+/** Fires once, from the bridge thread, whenever UsbBridgeState.open changes -- so the application does
+ * not have to poll usb_bridge_get_state() to notice the host opening/closing the channel (serial: DTR;
+ * CAN: SLCAN O/C; Eth: USB network up). Shares @p context with usb_bridge_set_can_callback() /
+ * usb_bridge_set_data_callback() on the same bridge (one application, one context). */
+typedef void (*UsbBridgeOpenCallback)(bool open, void* context);
+
+void usb_bridge_set_open_callback(UsbBridge* bridge, UsbBridgeOpenCallback callback, void* context);

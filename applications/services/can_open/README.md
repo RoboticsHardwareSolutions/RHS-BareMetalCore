@@ -1,6 +1,6 @@
 # can_open
 
-CANopen master on top of `co_stack`, `rcan` and `rhs_hal_can`.
+CANopen master on top of `co_stack` and `rhs_hal_can`.
 
 - CMake option: `RHS_SERVICE_CAN_OPEN` (also enables `rhs_hal_can`)
 - Task: `can_open_srv`, stack 2048

@@ -82,13 +82,13 @@ sends from its callback.
 
 ### Bitrate limitations
 
-`O` opens cleanly at any of the 9 standard rates (`rhs_hal_can_init()`/`rcan_start()` reports a clean error
-instead of crashing when no exact bit-timing exists for a rate on this peripheral's clock -- see
-`rhs_hal_can.c`). Two rates are known to not interoperate with every adapter even though both sides open
+`O` opens cleanly at any of the 9 standard rates (`rhs_hal_can_init()` reports a clean error
+instead of crashing when no exact bit-timing exists for a rate on this peripheral's clock -- the
+search lives in `rhs_hal_can_timing.c`). Two rates are known to not interoperate with every adapter even though both sides open
 without error:
 
 - **10000 bps**: no exact integer (prescaler, BS1, BS2) solution exists for this rate on BMPLC_XL's bxCAN
-  peripheral clock (`rcan_timing.c`'s search space, verified against the real PCLK1).
+  peripheral clock (`rhs_hal_can_timing.c`'s search space, verified against the real PCLK1).
 - **750000 bps**: BMPLC_XL computes an exact solution, but some third-party adapters' own bit-timing tables are
   themselves approximate at this rate (e.g. CANable 2.0's slcan firmware hard-codes a timing explicitly marked
   `// THIS IS VERY INACCURATE!!! FIXME` in its own source for S7) -- the two sides' actual bit rates differ by

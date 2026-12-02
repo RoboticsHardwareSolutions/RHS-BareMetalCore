@@ -1,27 +1,36 @@
 #include "rhs.h"
 #include "rhs_hal.h"
-#include "old_rhs_hal_gpio.h"
+#include "rhs_hal_gpio.h"
 
-void rhs_hal_eth_init(void)
-{
-// Initialise Ethernet. Enable MAC GPIO pins for STM32F407
+// Ethernet MAC GPIO pins, RMII
 #if defined(STM32F407xx) || defined(STM32F765xx)
-    uint16_t pins[] = {PIN('A', 1),   // ETH_RMII_REF_CLK
-                       PIN('A', 2),   // ETH_RMII_MDIO
-                       PIN('A', 7),   // ETH_RMII_CRS_DV
-                       PIN('B', 11),  // ETH_RMII_TX_EN
-                       PIN('B', 12),  // ETH_RMII_TXD0
-                       PIN('B', 13),  // ETH_RMII_TXD1
-                       PIN('C', 1),   // ETH_RMII_MDC
-                       PIN('C', 4),   // ETH_RMII_RXD0
-                       PIN('C', 5)};  // ETH_RMII_RXD1
+static const RHSGpioPin eth_pins[] = {
+    {.port = GPIOA, .pin = LL_GPIO_PIN_1},   // ETH_RMII_REF_CLK
+    {.port = GPIOA, .pin = LL_GPIO_PIN_2},   // ETH_RMII_MDIO
+    {.port = GPIOA, .pin = LL_GPIO_PIN_7},   // ETH_RMII_CRS_DV
+    {.port = GPIOB, .pin = LL_GPIO_PIN_11},  // ETH_RMII_TX_EN
+    {.port = GPIOB, .pin = LL_GPIO_PIN_12},  // ETH_RMII_TXD0
+    {.port = GPIOB, .pin = LL_GPIO_PIN_13},  // ETH_RMII_TXD1
+    {.port = GPIOC, .pin = LL_GPIO_PIN_1},   // ETH_RMII_MDC
+    {.port = GPIOC, .pin = LL_GPIO_PIN_4},   // ETH_RMII_RXD0
+    {.port = GPIOC, .pin = LL_GPIO_PIN_5},   // ETH_RMII_RXD1
+};
 #else
 #    error "Please define Ethernet pins for your STM32 model"
 #endif
-    for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++)
+
+#define ETH_PINS_COUNT (sizeof(eth_pins) / sizeof(eth_pins[0]))
+
+void rhs_hal_eth_init(void)
+{
+    // Initialise Ethernet. Enable MAC GPIO pins for STM32F407
+    for (size_t i = 0; i < ETH_PINS_COUNT; i++)
     {
-        // 11 is the Ethernet function
-        gpio_init(pins[i], RHS_GPIO_MODE_AF, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 11);
+        rhs_hal_gpio_init_ex(&eth_pins[i],
+                             RHSGpioModeAltFunctionPushPull,
+                             RHSGpioPullNo,
+                             RHSGpioSpeedVeryHigh,
+                             RHSGpioAltFnETH);
     }
     NVIC_EnableIRQ(ETH_IRQn);  // Setup Ethernet IRQ handler
     RCC->APB2ENR |= RCC_APB2ENR_SYSCFGEN;
@@ -55,21 +64,8 @@ void rhs_hal_eth_deinit(void)
     SYSCFG->PMC &= ~SYSCFG_PMC_MII_RMII_SEL;  // Use RMII. Goes first!
 
     // Reset GPIO pins to default state
-#if defined(STM32F407xx) || defined(STM32F765xx)
-    uint16_t pins[] = {PIN('A', 1),   // ETH_RMII_REF_CLK
-                       PIN('A', 2),   // ETH_RMII_MDIO
-                       PIN('A', 7),   // ETH_RMII_CRS_DV
-                       PIN('B', 11),  // ETH_RMII_TX_EN
-                       PIN('B', 12),  // ETH_RMII_TXD0
-                       PIN('B', 13),  // ETH_RMII_TXD1
-                       PIN('C', 1),   // ETH_RMII_MDC
-                       PIN('C', 4),   // ETH_RMII_RXD0
-                       PIN('C', 5)};  // ETH_RMII_RXD1
-
-    for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++)
+    for (size_t i = 0; i < ETH_PINS_COUNT; i++)
     {
-        // No alternate function
-        gpio_init(pins[i], RHS_GPIO_MODE_INPUT, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_LOW, RHS_GPIO_PULL_NONE, 0);
+        rhs_hal_gpio_init(&eth_pins[i], RHSGpioModeInput, RHSGpioPullNo, RHSGpioSpeedLow);
     }
-#endif
 }

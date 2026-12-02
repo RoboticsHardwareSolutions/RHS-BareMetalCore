@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## [0.2.3] - 2026-12-02
+### Added
+- `RHSGpioAltFnOTG_FS` / `RHSGpioAltFnETH` in `rhs_hal_gpio`: AF10 (OTG_FS D-/D+ on PA11/PA12) and AF11 (Ethernet RMII) on STM32F4/F7
+
+### Changed
+- `rhs_hal_usb` configures D-/D+ through `rhs_hal_gpio` on every board instead of the old `old_rhs_hal_gpio.h` macros: BMPLC_M's push-pull-low / floating-input sequence and BMPLC_XL's OTG_FS alternate function + strap PG10 check now go through the same `usb_pins_*` helpers G0B1 already used. `usb_pins_drive_low()` writes ODR low *before* switching the pins to outputs, so the driver starts low instead of from the level the previous mode left in ODR (the new HAL pre-drives it high for alternate-function pins); the strap is read with its pull-down in `rhs_hal_usb_disable()` too now (was a floating input there, unlike init/reinit and `rhs_hal_can`)
+- `rhs_hal_eth` does the same: the nine RMII pins are one `RHSGpioPin` table configured through `rhs_hal_gpio_init_ex()` with `RHSGpioAltFnETH` (init) and `rhs_hal_gpio_init()` input/no-pull (deinit) -- the last `old_rhs_hal_gpio.h` user, the header is gone
+
 ## [0.2.2] - 2026-12-01
 ### Added
 - `usb_bridge`'s Eth target now works in App mode on boards without a physical Ethernet MAC (`RHS_SERVICE_USB_CDC_NET` alone is enough -- e.g. BMPLC_M): the USB/NCM half and the device/MAC half are gated separately in `usb_bridge_eth.c`, and a mode-aware `eth_unsupported()` rejects Bridge/BridgeApp with a clear reason instead of compiling the whole target out

@@ -1,31 +1,65 @@
 #include <rhs.h>
 #include <rhs_hal.h>
+#include <rhs_hal_gpio.h>
 #include <string.h>
-#if !defined(STM32G0B1xx)
-#    include "old_rhs_hal_gpio.h"
-#endif
 
 #define TAG "RHSHalUsb"
 
-#if defined(STM32G0B1xx)
+/* USB D-/D+ are PA11/PA12 on every board */
 static const RHSGpioPin usb_dm_pin = {.port = GPIOA, .pin = LL_GPIO_PIN_11};
 static const RHSGpioPin usb_dp_pin = {.port = GPIOA, .pin = LL_GPIO_PIN_12};
 
+#if defined(STM32F765xx)
+#    define USB_GPIO_SPEED RHSGpioSpeedVeryHigh
+#else
+/* F1's GPIO has no 4th speed step (2/10/50 MHz only, rhs_hal_gpio crashes on VeryHigh): High is its 50 MHz one */
+#    define USB_GPIO_SPEED RHSGpioSpeedHigh
+#endif
+
+/* Plain push-pull outputs holding both lines low: the SE0 the host reads as a USB reset/disconnect */
 static void usb_pins_drive_low(void)
 {
-    rhs_hal_gpio_init(&usb_dm_pin, RHSGpioModeOutputPushPull, RHSGpioPullNo, RHSGpioSpeedHigh);
-    rhs_hal_gpio_init(&usb_dp_pin, RHSGpioModeOutputPushPull, RHSGpioPullNo, RHSGpioSpeedHigh);
-
+    // ODR first, so the driver starts low the moment the mode flips instead of from the level left in ODR
     rhs_hal_gpio_write(&usb_dm_pin, false);
     rhs_hal_gpio_write(&usb_dp_pin, false);
+    rhs_hal_gpio_init(&usb_dm_pin, RHSGpioModeOutputPushPull, RHSGpioPullNo, USB_GPIO_SPEED);
+    rhs_hal_gpio_init(&usb_dp_pin, RHSGpioModeOutputPushPull, RHSGpioPullNo, USB_GPIO_SPEED);
 }
 
+#if defined(STM32F1) || defined(STM32G0B1xx)
 // Floating input - USB peripheral will control these pins
 static void usb_pins_release(void)
 {
     rhs_hal_gpio_init_simple(&usb_dm_pin, RHSGpioModeInput);
     rhs_hal_gpio_init_simple(&usb_dp_pin, RHSGpioModeInput);
 }
+#elif defined(STM32F4) || defined(STM32F765xx)
+/* Hand the pins to the OTG_FS peripheral */
+static void usb_pins_set_af(void)
+{
+    rhs_hal_gpio_init_ex(&usb_dm_pin,
+                         RHSGpioModeAltFunctionPushPull,
+                         RHSGpioPullNo,
+                         USB_GPIO_SPEED,
+                         RHSGpioAltFnOTG_FS);
+    rhs_hal_gpio_init_ex(&usb_dp_pin,
+                         RHSGpioModeAltFunctionPushPull,
+                         RHSGpioPullNo,
+                         USB_GPIO_SPEED,
+                         RHSGpioAltFnOTG_FS);
+}
+
+#    if defined(BMPLC_XL)
+/* Same strap rhs_hal_can selects CAN1's pins with: low -> CAN1 sits on PA11/PA12 and USB stays off, high -> USB
+ * owns them (CAN1 moves to PD0/PD1) */
+static const RHSGpioPin usb_strap_pin = {.port = GPIOG, .pin = LL_GPIO_PIN_10};
+
+static bool usb_pins_owned_by_usb(void)
+{
+    rhs_hal_gpio_init(&usb_strap_pin, RHSGpioModeInput, RHSGpioPullDown, USB_GPIO_SPEED);
+    return rhs_hal_gpio_read(&usb_strap_pin);
+}
+#    endif
 #endif
 
 static RHSMutex* s_usb_mutex     = NULL;
@@ -40,18 +74,13 @@ void rhs_hal_usb_init(void)
 #if defined(STM32F1)
     RCC->APB1RSTR |= RCC_APB1RSTR_USBRST;
     RCC->APB1ENR &= ~RCC_APB1ENR_USBEN;
-    gpio_init(PIN('A', 11), RHS_GPIO_MODE_OUTPUT_PP_50MHZ);  // D-
-    gpio_init(PIN('A', 12), RHS_GPIO_MODE_OUTPUT_PP_50MHZ);  // D+
-
-    gpio_write(PIN('A', 11), 0);
-    gpio_write(PIN('A', 12), 0);
+    usb_pins_drive_low();
 
     rhs_delay_ms(40);  // Wait 4ms
     RCC->APB1ENR |= RCC_APB1ENR_USBEN;
     RCC->APB1RSTR &= ~RCC_APB1RSTR_USBRST;
 
-    gpio_init(PIN('A', 11), RHS_GPIO_MODE_INPUT_FLOATING);  // D-
-    gpio_init(PIN('A', 12), RHS_GPIO_MODE_INPUT_FLOATING);  // D+
+    usb_pins_release();
 
     // Was priority 5 (the most urgent level still safe for FreeRTOS ISR-safe calls, see
     // rhs_hal_interrupt.h's RHSHalInterruptPriority doc comments) -- confirmed on hardware this starved
@@ -72,13 +101,11 @@ void rhs_hal_usb_init(void)
 #elif defined(STM32F4) || defined(STM32F765xx)
 
 #    if defined(BMPLC_XL)
-    gpio_init(PIN('G', 10), RHS_GPIO_MODE_INPUT, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_DOWN, 0);
-    if (gpio_read(PIN('G', 10)) != 0)
+    if (usb_pins_owned_by_usb())
     {
 #    endif
         RCC->AHB2ENR |= RCC_AHB2ENR_OTGFSEN;
-        gpio_init(PIN('A', 11), RHS_GPIO_MODE_AF, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 10);
-        gpio_init(PIN('A', 12), RHS_GPIO_MODE_AF, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 10);
+        usb_pins_set_af();
         NVIC_SetPriority(OTG_FS_IRQn, NVIC_EncodePriority(NVIC_GetPriorityGrouping(), 15, 0));
         NVIC_EnableIRQ(OTG_FS_IRQn);
 #    if defined(BMPLC_XL)
@@ -145,29 +172,22 @@ void rhs_hal_usb_reinit(void)
 #if defined(STM32F1)
     RCC->APB1RSTR |= RCC_APB1RSTR_USBRST;
     RCC->APB1ENR &= ~RCC_APB1ENR_USBEN;
-    gpio_init(PIN('A', 11), RHS_GPIO_MODE_OUTPUT_PP_50MHZ);  // D-
-    gpio_init(PIN('A', 12), RHS_GPIO_MODE_OUTPUT_PP_50MHZ);  // D+
-
-    gpio_write(PIN('A', 11), 0);
-    gpio_write(PIN('A', 12), 0);
+    usb_pins_drive_low();
 
     rhs_delay_ms(40);  // Wait 40ms
     RCC->APB1ENR |= RCC_APB1ENR_USBEN;
     RCC->APB1RSTR &= ~RCC_APB1RSTR_USBRST;
 
-    gpio_init(PIN('A', 11), RHS_GPIO_MODE_INPUT_FLOATING);  // D-
-    gpio_init(PIN('A', 12), RHS_GPIO_MODE_INPUT_FLOATING);  // D+
+    usb_pins_release();
 
 #elif defined(STM32F4) || defined(STM32F765xx)
 
 #    if defined(BMPLC_XL)
-    gpio_init(PIN('G', 10), RHS_GPIO_MODE_INPUT, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_DOWN, 0);
-    if (gpio_read(PIN('G', 10)) != 0)
+    if (usb_pins_owned_by_usb())
     {
 #    endif
         RCC->AHB2ENR |= RCC_AHB2ENR_OTGFSEN;
-        gpio_init(PIN('A', 11), RHS_GPIO_MODE_AF, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 10);
-        gpio_init(PIN('A', 12), RHS_GPIO_MODE_AF, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 10);
+        usb_pins_set_af();
         NVIC_SetPriority(OTG_FS_IRQn, NVIC_EncodePriority(NVIC_GetPriorityGrouping(), 15, 0));
         NVIC_EnableIRQ(OTG_FS_IRQn);
 #    if defined(BMPLC_XL)
@@ -203,24 +223,16 @@ void rhs_hal_usb_disable(void)
 #if defined(STM32F1)
     RCC->APB1RSTR |= RCC_APB1RSTR_USBRST;
     RCC->APB1ENR &= ~RCC_APB1ENR_USBEN;
-    gpio_init(PIN('A', 11), RHS_GPIO_MODE_OUTPUT_PP_50MHZ);  // D-
-    gpio_init(PIN('A', 12), RHS_GPIO_MODE_OUTPUT_PP_50MHZ);  // D+
-
-    gpio_write(PIN('A', 11), 0);
-    gpio_write(PIN('A', 12), 0);
+    usb_pins_drive_low();
 
 #elif defined(STM32F4) || defined(STM32F765xx)
 
 #    if defined(BMPLC_XL)
-    gpio_input(PIN('G', 10));  // enables GPIOG clock via AHB1ENR
-    if (gpio_read(PIN('G', 10)) != 0)
+    if (usb_pins_owned_by_usb())
     {
 #    endif
         RCC->AHB2ENR &= ~RCC_AHB2ENR_OTGFSEN;
-        gpio_init(PIN('A', 11), RHS_GPIO_MODE_OUTPUT, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 0);
-        gpio_init(PIN('A', 12), RHS_GPIO_MODE_OUTPUT, RHS_GPIO_OTYPE_PUSH_PULL, RHS_GPIO_SPEED_INSANE, RHS_GPIO_PULL_NONE, 0);
-        gpio_write(PIN('A', 11), 0);
-        gpio_write(PIN('A', 12), 0);
+        usb_pins_drive_low();
         NVIC_DisableIRQ(OTG_FS_IRQn);
 #    if defined(BMPLC_XL)
     }

@@ -95,6 +95,8 @@ typedef enum
     RHSGpioAltFnCAN2 = LL_GPIO_AF_9,
     RHSGpioAltFnUSART3 = LL_GPIO_AF_7, /**< rhs_hal_serial RS232 */
     RHSGpioAltFnUSART6 = LL_GPIO_AF_8, /**< rhs_hal_serial RS485 */
+    RHSGpioAltFnOTG_FS = LL_GPIO_AF_10, /**< rhs_hal_usb D-/D+ on PA11/PA12 */
+    RHSGpioAltFnETH = LL_GPIO_AF_11, /**< rhs_hal_eth RMII */
 #endif
 #if defined(STM32G0B1xx)
     RHSGpioAltFnFDCAN1 = LL_GPIO_AF_3,

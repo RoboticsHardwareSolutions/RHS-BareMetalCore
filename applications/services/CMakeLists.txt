@@ -3,7 +3,7 @@ add_subdirectory(cli)
 add_subdirectory(loader)
 
 # Optional services, see service_option() in cmake/rhs.cmake
-message("\tSERVICES:")
+message("    SERVICES:")
 service_option(RHS_SERVICE_NOTIFICATION notification)
 service_option(RHS_SERVICE_CAN_OPEN can_open)
 service_option(RHS_SERVICE_USB_BRIDGE usb_bridge)

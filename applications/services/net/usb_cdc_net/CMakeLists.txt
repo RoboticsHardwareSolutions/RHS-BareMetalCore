@@ -9,9 +9,9 @@ endif()
 set(RHS_USB_CDC_NET_IP "192.168.0.100" CACHE STRING "Static IP address for usb_cdc_net service")
 set(RHS_USB_CDC_NET_GATEWAY "192.168.0.1" CACHE STRING "Gateway address for usb_cdc_net service")
 set(RHS_USB_CDC_NET_NETMASK "255.255.255.0" CACHE STRING "Network mask for usb_cdc_net service")
-message("\t\t\tIP: ${RHS_USB_CDC_NET_IP}")
-message("\t\t\tGateway: ${RHS_USB_CDC_NET_GATEWAY}")
-message("\t\t\tNetmask: ${RHS_USB_CDC_NET_NETMASK}")
+message("            IP:      ${RHS_USB_CDC_NET_IP}")
+message("            Gateway: ${RHS_USB_CDC_NET_GATEWAY}")
+message("            Netmask: ${RHS_USB_CDC_NET_NETMASK}")
 
 add_library(${PROJECT_NAME} STATIC
         usb_cdc_net.c

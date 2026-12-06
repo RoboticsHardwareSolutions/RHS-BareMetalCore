@@ -157,20 +157,33 @@ function(start_up start_func)
 
 endfunction()
 
+# Configuration summary rows: the "- ON/OFF" state starts at this column, counted from the start of the option name
+set(RHS_OPTION_COLUMN 40)
+
+# Print one row of the configuration summary: "<option><pad>- <state>"
+# Usage: rhs_print_option(<option> ON|OFF)
+# Indentation and padding are spaces, not tabs: a terminal with 8-column tab stops and an IDE console drawing a tab as
+# 4 spaces would otherwise line the rows up differently
+function(rhs_print_option option state)
+    string(LENGTH "${option}" option_length)
+    math(EXPR padding_length "${RHS_OPTION_COLUMN} - ${option_length}")
+    if(padding_length LESS 1)
+        set(padding_length 1)
+    endif()
+    string(REPEAT " " ${padding_length} padding)
+    message("        ${option}${padding}- ${state}")
+endfunction()
+
 # Add an optional service controlled by a RHS_SERVICE_* option
 # Usage: service_option(RHS_SERVICE_<NAME> <subdirectory>)
 # When the option is ON it is exported as a compile definition of rhs and the subdirectory is added
 function(service_option option subdirectory)
-    string(LENGTH "${option}" option_length)
-    math(EXPR padding_length "40 - ${option_length}")
-    string(REPEAT " " ${padding_length} padding)
-
     if(${option})
         target_compile_definitions(rhs PUBLIC ${option})
-        message("\t\t${option}${padding}- ON")
+        rhs_print_option("${option}" ON)
         add_subdirectory(${subdirectory})
     else()
-        message("\t\t${option}${padding}- OFF")
+        rhs_print_option("${option}" OFF)
     endif()
 endfunction()
 

@@ -5,9 +5,9 @@ set(CMAKE_C_STANDARD 11)
 set(RHS_ETH_NET_IP "192.168.0.100" CACHE STRING "Static IP address for eth_net service")
 set(RHS_ETH_NET_GATEWAY "192.168.0.1" CACHE STRING "Gateway address for eth_net service")
 set(RHS_ETH_NET_NETMASK "255.255.255.0" CACHE STRING "Network mask for eth_net service")
-message("\t\t\tIP: ${RHS_ETH_NET_IP}")
-message("\t\t\tGateway: ${RHS_ETH_NET_GATEWAY}")
-message("\t\t\tNetmask: ${RHS_ETH_NET_NETMASK}")
+message("            IP:      ${RHS_ETH_NET_IP}")
+message("            Gateway: ${RHS_ETH_NET_GATEWAY}")
+message("            Netmask: ${RHS_ETH_NET_NETMASK}")
 
 add_library(${PROJECT_NAME} STATIC
         eth_net.c

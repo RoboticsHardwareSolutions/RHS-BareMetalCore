@@ -160,7 +160,7 @@ void rhs_timer_pending_callback(RHSTimerPendigCallback callback, void* context, 
     }
     else
     {
-        ret = xTimerPendFunctionCall(callback, context, arg, RHSWaitForever);
+        ret = xTimerPendFunctionCall(callback, context, arg, rhs_kernel_is_running() ? RHSWaitForever : 0);
     }
 
     rhs_assert(ret == pdPASS);

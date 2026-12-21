@@ -144,6 +144,8 @@ void rhs_hal_rs232_async_tx_dma_start(const uint8_t* buffer, uint16_t buffer_siz
     LL_DMA_DisableStream(DMA1, LL_DMA_STREAM_3);
     while (LL_DMA_IsEnabledStream(DMA1, LL_DMA_STREAM_3))
         ;
+    /* The stream does not restart while any of its flags is set (RM0410 8.3.18) */
+    DMA1->LIFCR = DMA_LIFCR_CTCIF3 | DMA_LIFCR_CHTIF3 | DMA_LIFCR_CTEIF3 | DMA_LIFCR_CDMEIF3 | DMA_LIFCR_CFEIF3;
     LL_DMA_SetMemoryAddress(DMA1, LL_DMA_STREAM_3, (uint32_t) buffer);
     LL_DMA_SetDataLength(DMA1, LL_DMA_STREAM_3, buffer_size);
     LL_DMA_EnableStream(DMA1, LL_DMA_STREAM_3);
